@@ -103,18 +103,18 @@ jobs:
           request=(curl --noproxy '*' --silent --show-error --max-time 3)
           ready=false
           for attempt in {1..20}; do
-            if "${compose[@]}" cp lan-https:/data/caddy/pki/authorities/local/root.crt "$root" >/dev/null 2>&1 &&
-              "${request[@]}" --cacert "$root" --fail "$origin/health/ready" >/dev/null 2>&1; then
+            if "${compose[@]}" exec -T lan-https cat /data/caddy/pki/authorities/local/root.crt > "$root" &&
+              "${request[@]}" --cacert "$root" --fail-with-body "$origin/health/ready"; then
               ready=true
               break
             fi
             sleep 1
           done
-          [[ "$ready" == true ]]
+          [[ "$ready" == true ]] || { echo 'HTTPS edge did not reach application readiness'; exit 1; }
 
           untrusted=0
           "${request[@]}" "$origin/health/ready" >/dev/null 2>&1 || untrusted=$?
-          [[ "$untrusted" -eq 60 ]]
+          [[ "$untrusted" -eq 60 ]] || { echo "Unexpected untrusted TLS exit code: $untrusted"; exit 1; }
           trusted=("${request[@]}" --cacert "$root")
           "${trusted[@]}" --fail --output "$RUNNER_TEMP/ppe-lab-index.html" "$origin/"
           grep -Fq 'id="root"' "$RUNNER_TEMP/ppe-lab-index.html"
