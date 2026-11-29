@@ -123,6 +123,22 @@ docker compose stop postgres
 
 **Never run `docker compose down -v` on a database you want to keep.** It destroys local named volumes. Rehearse backup + restore separately before production.
 
+### Disposable restore rehearsal
+
+Run **Disposable PostgreSQL Restore Rehearsal** from GitHub Actions on the
+feature branch. It migrates a fresh PostgreSQL service, seeds synthetic
+sessions and events, takes a logical dump, and restores it to a separate
+database. The application checks membership, rejection of a session revoked
+before the backup, incident status and audit, and deduplication of restored
+pending and delivered events. Look for `PPE_POSTGRES_RESTORE_APP` in the run
+log. The workflow also reports dump and restore timings on its own runner.
+
+Recovery from a logical dump preserves state as of that dump. When planning
+production recovery, reconcile post-backup session revocations, delivery
+receipts, and externally stored evidence before resuming traffic. Production
+WAL/PITR, RPO/RTO and the full recovery procedure require separate rehearsal and
+approval.
+
 ## Diagnose common issues
 
 - `py -3.12` not found → install compatible Python or use `py -m venv .venv` and check `python --version`.
