@@ -48,12 +48,26 @@ read-only. Internal HTTPS is pinned to a disposable CA. The snapshot and
 eligibility listeners use separate read-only PostgreSQL roles. The fixture's
 signing key exists only in the bootstrap process.
 
-As a North organization admin, select **View model assignment** on the camera
-row to see the configured model key, version and assignment revision. The
-dashboard requests these details only when opened or refreshed. The assignment
-display describes the saved selection. The ONNX probe separately verifies
-current eligibility and inference. South's viewer role has no assignment
-control.
+As a North organization admin, select **View model assignment → Change model**
+on the camera row. Select a verified version and click **Save model assignment**.
+The assigned version and revision update after the server commits the change.
+If another admin changed the assignment first, refresh the current assignment
+before retrying. South's viewer role has no assignment control. Version 1
+produces synthetic detections and version 2 produces an empty result. Both
+fixtures are signed and independently verified by the lab bootstrap.
+
+```powershell
+# After saving version 2 in the dashboard
+docker compose @lab exec -T ai-control python -m tests.synthetic_compose_ai probe --expect-model-version 2
+# After saving version 1 again
+docker compose @lab exec -T ai-control python -m tests.synthetic_compose_ai probe --expect-model-version 1
+```
+
+The probe checks the camera assignment snapshot and the worker response. Save
+version 1 again before running the synthetic incident probe below.
+
+See [staging and CCTV pilot preparation](STAGING-CCTV-PILOT.md) for a hosted
+rehearsal and the approval steps for a real camera.
 
 ## Verify
 

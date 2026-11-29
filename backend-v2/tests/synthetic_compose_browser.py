@@ -167,6 +167,36 @@ def verify_probe_incident(browser, origin, password):
     print('PPE_COMPOSE_MODEL_BROWSER: assigned model visible only to the authorized organization admin')
 
 
+def verify_model_switch(browser, origin, password, version):
+    page, session, _ = open_north_dashboard(browser, origin, password)
+    model_path = f'{origin}/api/v1/organizations/{NORTH}/cameras/{NORTH_CAMERA}/model'
+    camera = page.locator('#cameras').get_by_role('row').filter(has_text='North Synthetic Camera')
+    with page.expect_response(model_path) as displayed:
+        camera.get_by_role('button', name='View model assignment').click()
+    assert displayed.value.status == 200
+    previous = displayed.value.json()
+    assert previous['model_version']['version'] != version
+
+    camera.get_by_role('button', name='Change model', exact=True).click()
+    choices = camera.get_by_label('Eligible model version')
+    choices.select_option(label=f'synthetic-compose · Version {version}')
+    body = {'model_version_id': choices.input_value(), 'expected_revision': previous['revision']}
+    headers = {'Authorization': 'Bearer ' + session['access_token']}
+    assert page.request.put(model_path.replace(NORTH, SOUTH), headers=headers, data=body).status == 404
+    with page.expect_response(lambda response: response.url == model_path and response.request.method == 'PUT') as saved:
+        camera.get_by_role('button', name='Save model assignment').click()
+    assert saved.value.status == 200 and saved.value.request.post_data_json == body
+    expected_revision = previous['revision'] + 1
+    expect(camera.get_by_text(f'synthetic-compose · Version {version}', exact=True)).to_be_visible()
+    expect(camera.get_by_text(f'Assignment revision {expected_revision}', exact=True)).to_be_visible()
+    assert page.request.put(model_path, headers=headers, data=body).status == 409
+    history = page.request.get(model_path + '/history', headers=headers)
+    assert history.status == 200
+    assert history.json()[0]['revision'] == expected_revision
+    assert history.json()[0]['model_version_id'] == body['model_version_id']
+    print(f'PPE_COMPOSE_MODEL_SWITCH: dashboard saved version {version} at revision {expected_revision}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin', required=True)
@@ -174,6 +204,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--media-state', choices=('online', 'offline'))
     mode.add_argument('--expect-probe-incident', action='store_true')
+    mode.add_argument('--switch-model', choices=('1', '2'))
     args = parser.parse_args()
     if not fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}', args.origin):
         parser.error('Use the published loopback origin of the disposable Compose project')
@@ -187,6 +218,8 @@ def main():
                 print(f'PPE_COMPOSE_MEDIA: authorized gateway status {args.media_state} passed')
             elif args.expect_probe_incident:
                 verify_probe_incident(browser, args.origin, password)
+            elif args.switch_model:
+                verify_model_switch(browser, args.origin, password, args.switch_model)
             else:
                 verify_dashboard(browser, args.origin, password)
                 print('PPE_COMPOSE_BROWSER: login, tenant isolation, status persistence, logout and expiry passed')

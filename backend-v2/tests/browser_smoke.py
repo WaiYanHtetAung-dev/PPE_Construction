@@ -136,6 +136,23 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
         assert assignment.value.status == 200
         expect(model_row.get_by_text('No model assigned', exact=True)).to_be_visible()
         expect(model_row.get_by_text('Assignment revision 0', exact=True)).to_be_visible()
+        candidate = '8b351059-d530-49d9-8b85-8bac94f01c07'
+        catalogue = f'{smoke_origin}{prefix}/models?limit=50&offset=0'
+        page.route(catalogue, lambda route: route.fulfill(json={
+            'items': [{'id': candidate, 'model_key': 'synthetic', 'version': '2'}],
+            'total': 1, 'limit': 50, 'offset': 0,
+        }))
+        model_row.get_by_role('button', name='Change model', exact=True).click()
+        model_row.get_by_label('Eligible model version').select_option(candidate)
+        page.route(status, lambda route: route.fulfill(status=409))
+        with page.expect_response(status) as conflict:
+            model_row.get_by_role('button', name='Save model assignment').click()
+        assert conflict.value.request.post_data_json == {'model_version_id': candidate, 'expected_revision': 0}
+        expect(model_row.get_by_role('alert')).to_have_text(
+            'The assignment changed. Refresh the current assignment before trying again.')
+        page.unroute(status)
+        model_row.get_by_role('button', name='Refresh model assignment').click()
+        expect(model_row.get_by_text('No model assigned', exact=True)).to_be_visible()
 
         sites_url = f'{smoke_origin}{prefix}/sites'
         page.route(sites_url, lambda route: route.fulfill(status=503, json={'detail': 'Unavailable'}))

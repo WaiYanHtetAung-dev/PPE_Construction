@@ -1,15 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./services/api";
-
-type Assignment = {
-  revision: number;
-  model_version: { id: string; model_key: string; version: string } | null;
-};
+import CameraModelEditor, { type CameraAssignment } from "./CameraModelEditor";
 
 type State =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "loaded"; assignment: Assignment };
+  | { status: "loaded"; assignment: CameraAssignment };
 
 type Props = {
   organizationId: string;
@@ -21,15 +17,16 @@ type Props = {
 export default function CameraModelAssignment({ organizationId, cameraId, token, expireSession }: Props) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const prefix = `/api/v1/organizations/${encodeURIComponent(organizationId)}`;
+  const assignmentPath = `${prefix}/cameras/${encodeURIComponent(cameraId)}/model`;
 
   useEffect(() => {
     const request = new AbortController();
     const deadline = window.setTimeout(() => request.abort(), 10000);
-    const organization = encodeURIComponent(organizationId);
-    const camera = encodeURIComponent(cameraId);
     let disposed = false;
 
-    api<Assignment>(`/api/v1/organizations/${organization}/cameras/${camera}/model`,
+    api<CameraAssignment>(assignmentPath,
       { signal: request.signal }, token)
       .then((assignment) => {
         if (!disposed) setState({ status: "loaded", assignment });
@@ -54,7 +51,7 @@ export default function CameraModelAssignment({ organizationId, cameraId, token,
       window.clearTimeout(deadline);
       request.abort();
     };
-  }, [attempt, cameraId, expireSession, organizationId, token]);
+  }, [attempt, assignmentPath, expireSession, token]);
 
   if (state.status === "loading") {
     return <span role="status">Loading model assignment…</span>;
@@ -74,12 +71,26 @@ export default function CameraModelAssignment({ organizationId, cameraId, token,
           {Number.isSafeInteger(state.assignment.revision) && (
             <small>Assignment revision {state.assignment.revision}</small>
           )}
+          {Number.isSafeInteger(state.assignment.revision) && (editing ? (
+            <CameraModelEditor
+              catalogPath={`${prefix}/models`} assignmentPath={assignmentPath} assignment={state.assignment}
+              token={token} expireSession={expireSession}
+              onSaved={(assignment) => {
+                setState({ status: "loaded", assignment });
+                setEditing(false);
+              }}
+              onRefreshRequired={(message) => {
+                setState({ status: "error", message });
+                setEditing(false);
+              }}
+              onCancel={() => setEditing(false)} />
+          ) : <button type="button" onClick={() => setEditing(true)}>Change model</button>)}
         </>
       )}
-      <button type="button" onClick={() => {
+      {!editing && <button type="button" onClick={() => {
         setState({ status: "loading" });
         setAttempt((value) => value + 1);
-      }}>Refresh model assignment</button>
+      }}>Refresh model assignment</button>}
     </div>
   );
 }

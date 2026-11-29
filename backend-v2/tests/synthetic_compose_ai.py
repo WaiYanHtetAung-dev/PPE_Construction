@@ -24,6 +24,10 @@ FRAMES = Path('/lab/frames')
 ASSIGNMENT_PORT, ELIGIBILITY_PORT, WORKER_PORT = 8446, 8447, 8448
 MODEL_ID = '8b351059-d530-49d9-8b85-8bac94f01c06'
 MODEL_KEY = 'synthetic-compose'
+MODEL_FIXTURES = {
+    '1': (MODEL_ID, 'synthetic/compose.onnx'),
+    '2': ('8b351059-d530-49d9-8b85-8bac94f01c07', 'synthetic/compose-empty.onnx'),
+}
 NAMESPACE = 'synthetic'
 MAX_BYTES = 1024**2
 
@@ -90,8 +94,6 @@ def seed():
     owner = owner_url()
     engine = create_engine(owner, hide_parameters=True)
     signer = Ed25519PrivateKey.generate()
-    fixture = fixture_graph()
-    digest = hashlib.sha256(fixture).hexdigest()
     try:
         readers(engine, owner)
         with Session(engine) as db, db.begin():
@@ -99,21 +101,22 @@ def seed():
             site = db.get(Site, camera.site_id) if camera else None
             if not site or site.organization_id != NORTH or camera.stream_ref != NORTH_ALIAS:
                 raise ValueError('Expected the lab camera and tenant')
-            model = db.get(ModelVersion, MODEL_ID)
-            if model is None:
-                model = ModelVersion(id=MODEL_ID, model_key=MODEL_KEY, version='1',
-                                     artifact_ref='synthetic/compose.onnx', artifact_sha256=digest,
-                                     class_map=CLASS_MAP)
-                db.add(model)
-                db.flush()
-            elif (model.model_key, model.version, model.artifact_ref, model.artifact_sha256, model.class_map) != (
-                    MODEL_KEY, '1', 'synthetic/compose.onnx', digest, CLASS_MAP):
-                raise ValueError('The lab model does not match the synthetic fixture')
             principal = provision(db, NORTH, {NORTH_CAMERA: site.id})
             (CONTROL / 'assignment.token').write_text(rotate(db, principal), encoding='ascii')
             (CONTROL / 'site.id').write_text(site.id, encoding='ascii')
-            (MODELS / model.artifact_ref).write_bytes(fixture)
-            sign_manifest(MODELS, model, signer, lifetime=timedelta(hours=1))
+            for version, (model_id, artifact) in MODEL_FIXTURES.items():
+                fixture = fixture_graph(empty=version == '2')
+                digest = hashlib.sha256(fixture).hexdigest()
+                model = db.get(ModelVersion, model_id)
+                if model is None:
+                    model = ModelVersion(id=model_id, model_key=MODEL_KEY, version=version,
+                                         artifact_ref=artifact, artifact_sha256=digest, class_map=CLASS_MAP)
+                    db.add(model)
+                elif (model.model_key, model.version, model.artifact_ref, model.artifact_sha256, model.class_map) != (
+                        MODEL_KEY, version, artifact, digest, CLASS_MAP):
+                    raise ValueError('The lab model does not match the synthetic fixture')
+                (MODELS / artifact).write_bytes(fixture)
+                sign_manifest(MODELS, model, signer, lifetime=timedelta(hours=1))
     finally:
         engine.dispose()
     with TemporaryDirectory(dir=WORKER) as directory:
@@ -143,31 +146,31 @@ def bind():
     if not os.statvfs(MODELS).f_flag & os.ST_RDONLY:
         raise ValueError('The lab verifier must use the read-only model mount')
     engine = create_engine(owner, hide_parameters=True)
+    verification = create_engine((VERIFIER / 'verifier.url').read_text(encoding='ascii'), hide_parameters=True)
     try:
-        with Session(engine) as db:
-            active = db.scalar(text('SELECT model_version_id FROM eligible_model_versions WHERE model_version_id=:id'),
-                               {'id': MODEL_ID})
-            latest = db.scalar(select(ModelVerification.manifest_sha256).where(
-                ModelVerification.model_version_id == MODEL_ID
-            ).order_by(ModelVerification.id.desc()).limit(1))
-            manifest = MODELS / 'synthetic/compose.onnx.manifest.json'
-            reuse = active and latest == hashlib.sha256(manifest.read_bytes()).hexdigest()
-        if not reuse:
-            verification = create_engine((VERIFIER / 'verifier.url').read_text(encoding='ascii'), hide_parameters=True)
-            try:
+        for model_id, artifact in MODEL_FIXTURES.values():
+            with Session(engine) as db:
+                active = db.scalar(
+                    text('SELECT model_version_id FROM eligible_model_versions WHERE model_version_id=:id'),
+                    {'id': model_id})
+                latest = db.scalar(select(ModelVerification.manifest_sha256).where(
+                    ModelVerification.model_version_id == model_id
+                ).order_by(ModelVerification.id.desc()).limit(1))
+                manifest = MODELS / (artifact + '.manifest.json')
+                reuse = active and latest == hashlib.sha256(manifest.read_bytes()).hexdigest()
+            if not reuse:
                 with Session(verification) as db, db.begin():
-                    verify_and_promote(db, MODEL_ID, MODELS, NAMESPACE,
+                    verify_and_promote(db, model_id, MODELS, NAMESPACE,
                                        (VERIFIER / 'signer.pub').read_bytes(), MAX_BYTES)
-            finally:
-                verification.dispose()
         with Session(engine) as db, db.begin():
             if (binding := db.get(CameraModelAssignment, NORTH_CAMERA)) is None:
                 db.add(CameraModelAssignment(camera_id=NORTH_CAMERA, model_version_id=MODEL_ID))
-            elif binding.model_version_id != MODEL_ID:
+            elif binding.model_version_id not in {fixture[0] for fixture in MODEL_FIXTURES.values()}:
                 raise ValueError('The lab camera assignment was changed')
     finally:
+        verification.dispose()
         engine.dispose()
-    print('PPE_COMPOSE_AI_VERIFY: signed synthetic model verified and assigned')
+    print('PPE_COMPOSE_AI_VERIFY: both synthetic versions verified and lab assignment ready')
 
 
 async def control():
@@ -246,7 +249,7 @@ async def record_probe_incident(row):
     print('PPE_COMPOSE_INCIDENT: controlled synthetic event and retry map to one incident and outbox row')
 
 
-async def probe(*, emit_incident=False):
+async def probe(*, emit_incident=False, expected_version='1'):
     import httpx
 
     from inference_worker.contract import INFERENCE_PATH
@@ -265,7 +268,7 @@ async def probe(*, emit_incident=False):
     queue = FrameQueue(max_cameras=1, max_bytes=frame_bytes, max_frame_bytes=frame_bytes)
     async with httpx.AsyncClient(verify=trust, trust_env=False, timeout=5) as client:
         request = {'schema_version': '1.0', 'request_id': str(uuid4()), 'frame_id': str(uuid4()),
-                   'model_key': MODEL_KEY, 'model_version': '1',
+                   'model_key': MODEL_KEY, 'model_version': expected_version,
                    'frame': {'object_key': 'frames/auth-probe.png', 'width': 160,
                              'height': 64, 'content_type': 'image/png'}}
         assert (await client.post(worker_origin + INFERENCE_PATH, json=request)).status_code == 401
@@ -288,13 +291,14 @@ async def probe(*, emit_incident=False):
                     await asyncio.sleep(0.02)
                 assert (row.assignment.organization_id, row.assignment.site_id, row.assignment.camera_id) == (
                     scope.organization_id, scope.site_id, scope.camera_id)
-                assert row.assignment.model_version_id == UUID(MODEL_ID)
+                assert row.assignment.model_version_id == UUID(MODEL_FIXTURES[expected_version][0])
                 assert row.frame.camera_id == NORTH_CAMERA and row.frame.source_timestamp >= 0
-                assert (row.response.model_key, row.response.model_version) == (MODEL_KEY, '1')
-                assert row.response.detections
+                assert (row.response.model_key, row.response.model_version) == (MODEL_KEY, expected_version)
+                assert bool(row.response.detections) == (expected_version == '1')
                 assert all(CLASS_MAP[d.original_class] == d.class_key for d in row.response.detections)
                 assert not list((FRAMES / 'frames').iterdir()), 'Staged frame was not cleaned up'
-                print(f'PPE_COMPOSE_ONNX: {len(row.response.detections)} detections attributed to the lab camera')
+                print(f'PPE_COMPOSE_ONNX: version {expected_version}, '
+                      f'{len(row.response.detections)} detections attributed to the lab camera')
         finally:
             for task in (poll, sampling):
                 task.cancel()
@@ -316,13 +320,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=[*actions, 'probe'])
     parser.add_argument('--record-synthetic-incident', action='store_true')
+    parser.add_argument('--expect-model-version', choices=tuple(MODEL_FIXTURES), default='1')
     args = parser.parse_args()
     if args.record_synthetic_incident and args.action != 'probe':
         parser.error('--record-synthetic-incident requires probe')
+    if args.record_synthetic_incident and args.expect_model_version != '1':
+        parser.error('The incident probe requires the synthetic model with detections')
     os.umask(0o077)
     try:
         if args.action == 'probe':
-            asyncio.run(probe(emit_incident=args.record_synthetic_incident))
+            asyncio.run(probe(emit_incident=args.record_synthetic_incident, expected_version=args.expect_model_version))
         else:
             actions[args.action]()
     except Exception as error:

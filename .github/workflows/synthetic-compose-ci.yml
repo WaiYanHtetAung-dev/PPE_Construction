@@ -58,6 +58,16 @@ jobs:
           "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_ai probe --record-synthetic-incident
           "${probe[@]}" --expect-probe-incident
           "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_outbox
+      - name: Verify browser model switching and inference rollback
+        run: |
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$file"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
+          browser=(python -m tests.synthetic_compose_browser --origin "$LAB_ORIGIN" --env-file "$file")
+          for version in 2 1; do
+            "${browser[@]}" --switch-model "$version"
+            "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_ai probe --expect-model-version "$version"
+          done
       - name: Check persisted incident audit and restricted database role
         run: |
           result="$(docker compose --env-file "$RUNNER_TEMP/.env.synthetic-stack" -f compose.synthetic.yaml \

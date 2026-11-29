@@ -47,6 +47,9 @@ def provision_api(engine, password):
         connection.exec_driver_sql('GRANT INSERT ON session_tokens, sites, cameras, audit_logs TO ppe_lab_api')
         connection.exec_driver_sql('GRANT UPDATE (revoked_at) ON session_tokens TO ppe_lab_api')
         connection.exec_driver_sql('GRANT UPDATE (status) ON incidents TO ppe_lab_api')
+        connection.exec_driver_sql('GRANT INSERT, UPDATE ON camera_model_assignments TO ppe_lab_api')
+        connection.exec_driver_sql('GRANT UPDATE (model_revision) ON cameras TO ppe_lab_api')
+        connection.exec_driver_sql('GRANT SELECT, INSERT ON camera_model_history TO ppe_lab_api')
 
 
 def seed(engine, password):
