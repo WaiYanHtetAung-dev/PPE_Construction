@@ -87,17 +87,54 @@ jobs:
           )"
           [[ "$result" == $'incident.acknowledged,incident.resolved\nt\nt' ]]
           echo 'PPE_COMPOSE_DB: status audit, restricted runtime role and one acknowledged outbox event passed'
+      - name: Verify the TLS edge and same-origin API
+        env:
+          PPE_LAB_LAN_IP: 127.0.0.1
+        run: |
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$file"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
+            -f compose.synthetic.lan-https.yaml)
+          "${compose[@]}" up --detach --no-deps lan-https
+          [[ "$("${compose[@]}" port lan-https 8443)" == '127.0.0.1:8443' ]]
+
+          origin='https://127.0.0.1:8443'
+          root="$RUNNER_TEMP/ppe-lab-edge-root.crt"
+          request=(curl --noproxy '*' --silent --show-error --max-time 3)
+          ready=false
+          for attempt in {1..20}; do
+            if "${compose[@]}" cp lan-https:/data/caddy/pki/authorities/local/root.crt "$root" >/dev/null 2>&1 &&
+              "${request[@]}" --cacert "$root" --fail "$origin/health/ready" >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == true ]]
+
+          untrusted=0
+          "${request[@]}" "$origin/health/ready" >/dev/null 2>&1 || untrusted=$?
+          [[ "$untrusted" -eq 60 ]]
+          trusted=("${request[@]}" --cacert "$root")
+          "${trusted[@]}" --fail --output "$RUNNER_TEMP/ppe-lab-index.html" "$origin/"
+          grep -Fq 'id="root"' "$RUNNER_TEMP/ppe-lab-index.html"
+          [[ "$("${trusted[@]}" --output /dev/null --write-out '%{http_code}' "$origin/api/v1/auth/me")" == 401 ]]
+          [[ "$("${trusted[@]}" --output /dev/null --write-out '%{http_code}' "$origin/internal/v1/cameras")" == 404 ]]
+          echo 'PPE_COMPOSE_TLS: certificate trust, same-origin API and private route boundary verified'
       - name: Remove only this run's project and disposable volume
         if: always()
+        env:
+          PPE_LAB_LAN_IP: 127.0.0.1
         run: |
           file="$RUNNER_TEMP/.env.synthetic-stack"
           if [[ -f "$file" ]]; then
             compose=(docker compose --env-file "$file"
-              -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
+              -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
+              -f compose.synthetic.lan-https.yaml)
             "${compose[@]}" ps -a
             if [[ "${{ job.status }}" == failure ]]; then
               "${compose[@]}" logs --tail 30 bootstrap api frontend central-media gateway-preview synthetic-site \
-                ai-fixtures ai-bind ai-control inference-worker
+                ai-fixtures ai-bind ai-control inference-worker lan-https
             fi
             "${compose[@]}" down --volumes
           fi
