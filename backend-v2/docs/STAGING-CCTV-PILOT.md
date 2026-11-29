@@ -10,9 +10,11 @@ dashboard behind a VPN or equivalent access control. The LAN overlay uses a
 private test CA and expects a LAN address.
 
 1. Select a feature-branch commit whose Compose, backend and Docker checks
-   have passed. Transfer the tracked `backend-v2` and `frontend-v2` source
-   directories from that commit. Generate a fresh synthetic environment file
-   on the staging host.
+   have passed. Download the `ppe-v2-staging-<commit SHA>` artifact from its
+   [Compose run](../../.github/workflows/synthetic-compose-ci.yml). CI builds
+   and tests an extracted copy of this source bundle before uploading it.
+   Transfer the archive and its checksum file together. Generate a fresh
+   synthetic environment file on the staging host.
 2. Use the three files from the [Compose runbook](SYNTHETIC_COMPOSE.md) with a
    distinct lab project and volumes. Point the approved HTTPS edge to the
    loopback port returned by `docker compose port frontend 8080`, using the
@@ -29,6 +31,20 @@ private test CA and expects a LAN address.
    previously verified source bundle. Keep the project volumes and environment
    file for investigation. Each new synthetic rehearsal may use a fresh
    project and environment file.
+
+To extract a candidate from its artifact directory on the staging host:
+
+```sh
+sha='<full feature-branch commit SHA>'
+archive="ppe-v2-staging-${sha}.tar.gz"
+sha256sum --check "${archive}.sha256"
+mkdir "ppe-v2-${sha}"
+tar -xzf "$archive" -C "ppe-v2-${sha}"
+cd "ppe-v2-${sha}/ppe-v2/backend-v2"
+```
+
+Run the Compose startup commands there using the isolated host's Docker
+context. Use a project name and credentials generated on that host.
 
 ## Real-camera pilot gate
 

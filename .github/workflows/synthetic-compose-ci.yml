@@ -27,8 +27,19 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend-v2/requirements*.txt
+      - name: Package and extract the exact staging candidate
+        run: |
+          output="$RUNNER_TEMP/ppe-staging-artifact"
+          python scripts/build_staging_bundle.py --commit "$GITHUB_SHA" --output-dir "$output"
+          (
+            cd "$output"
+            sha256sum --check "ppe-v2-staging-$GITHUB_SHA.tar.gz.sha256"
+          )
+          mkdir "$RUNNER_TEMP/ppe-staging-source"
+          tar -xzf "$output/ppe-v2-staging-$GITHUB_SHA.tar.gz" -C "$RUNNER_TEMP/ppe-staging-source"
       - name: Start isolated migrated Compose project
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           python scripts/create_synthetic_environment.py "$RUNNER_TEMP/.env.synthetic-stack"
           compose=(docker compose --env-file "$RUNNER_TEMP/.env.synthetic-stack"
             -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
@@ -39,11 +50,13 @@ jobs:
           printf 'LAB_ORIGIN=http://%s\n' "$binding" >> "$GITHUB_ENV"
       - name: Exercise real dashboard and tenant authorization
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           python -m pip install -r requirements-browser-smoke.txt
           python -m playwright install --with-deps chromium
           python -m tests.synthetic_compose_browser --origin "$LAB_ORIGIN" --env-file "$RUNNER_TEMP/.env.synthetic-stack"
       - name: Verify outbound publication, camera disconnect and recovery
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           file="$RUNNER_TEMP/.env.synthetic-stack"
           compose=(docker compose --env-file "$file"
             -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
@@ -60,6 +73,7 @@ jobs:
           "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_outbox
       - name: Verify browser model switching and inference rollback
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           file="$RUNNER_TEMP/.env.synthetic-stack"
           compose=(docker compose --env-file "$file"
             -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
@@ -70,6 +84,7 @@ jobs:
           done
       - name: Check persisted incident audit and restricted database role
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           result="$(docker compose --env-file "$RUNNER_TEMP/.env.synthetic-stack" -f compose.synthetic.yaml \
             exec -T postgres psql --no-psqlrc --no-password -U ppe_lab_owner -d ppe_lab -Atq -v ON_ERROR_STOP=1 <<'SQL'
           SELECT string_agg(a.action, ',' ORDER BY a.action)
@@ -91,6 +106,7 @@ jobs:
         env:
           PPE_LAB_LAN_IP: 127.0.0.1
         run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
           file="$RUNNER_TEMP/.env.synthetic-stack"
           compose=(docker compose --env-file "$file"
             -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
@@ -128,6 +144,7 @@ jobs:
         run: |
           file="$RUNNER_TEMP/.env.synthetic-stack"
           if [[ -f "$file" ]]; then
+            cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
             compose=(docker compose --env-file "$file"
               -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
               -f compose.synthetic.lan-https.yaml)
@@ -138,3 +155,11 @@ jobs:
             fi
             "${compose[@]}" down --volumes
           fi
+      - name: Upload the tested synthetic staging candidate
+        if: success() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ppe-v2-staging-${{ github.sha }}
+          path: ${{ runner.temp }}/ppe-staging-artifact/
+          if-no-files-found: error
+          retention-days: 14
