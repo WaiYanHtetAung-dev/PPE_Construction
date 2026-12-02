@@ -1,13 +1,17 @@
+import hashlib
+
 from argon2 import PasswordHasher
 from sqlalchemy import select
 
-from app.db.models import Organization, OrganizationMembership, User
+from app.api.dependencies import aware
+from app.db.models import Organization, OrganizationMembership, SessionToken, User
 from app.db.session import SessionLocal
 
 
 def login(client, email='admin@ppe.example', password='strong-test-password'):
     response = client.post('/api/v1/auth/login', json={'email': email, 'password': password})
     assert response.status_code == 200, response.text
+    assert response.headers['cache-control'] == 'no-store'
     return {'Authorization': f'Bearer {response.json()["access_token"]}'}
 
 
@@ -30,6 +34,7 @@ def test_site_camera_flow_and_logout(client, admin_account):
     headers = login(client)
     me = client.get('/api/v1/auth/me', headers=headers)
     assert me.status_code == 200
+    assert me.headers['cache-control'] == 'no-store'
     org_id = me.json()['memberships'][0]['organization_id']
     assert org_id == admin_account['org_id']
     r = client.post(f'/api/v1/organizations/{org_id}/sites', json={'name': 'Site A'}, headers=headers)
@@ -43,8 +48,42 @@ def test_site_camera_flow_and_logout(client, admin_account):
     assert r.status_code == 200 and len(r.json()) == 1
     r = client.get(f'/api/v1/organizations/{org_id}/incidents', headers=headers)
     assert r.status_code == 200 and r.json()['total'] == 0
-    assert client.post('/api/v1/auth/logout', headers=headers).status_code == 204
+    logout = client.post('/api/v1/auth/logout', headers=headers)
+    assert logout.status_code == 204 and logout.content == b''
+    assert logout.headers['cache-control'] == 'no-store'
     assert client.get('/api/v1/auth/me', headers=headers).status_code == 401
+
+
+def test_expired_session_denies_identity_and_organization_routes(client, admin_account, monkeypatch):
+    headers = login(client)
+    token_hash = hashlib.sha256(headers['Authorization'].removeprefix('Bearer ').encode()).hexdigest()
+    with SessionLocal() as db:
+        expires_at = aware(db.get(SessionToken, token_hash).expires_at)
+
+    assert client.get('/api/v1/auth/me', headers=headers).status_code == 200
+    monkeypatch.setattr('app.api.dependencies.now_utc', lambda: expires_at)
+    assert client.get('/api/v1/auth/me', headers=headers).status_code == 401
+    assert client.get(f'/api/v1/organizations/{admin_account["org_id"]}/sites',
+                      headers=headers).status_code == 401
+
+
+def test_current_membership_controls_access_for_an_existing_session(client, admin_account):
+    headers = login(client)
+    org_id = admin_account['org_id']
+    url = f'/api/v1/organizations/{org_id}/sites'
+    assert client.post(url, headers=headers, json={'name': 'Admin site'}).status_code == 201
+    membership = select(OrganizationMembership).where(
+        OrganizationMembership.organization_id == org_id,
+        OrganizationMembership.user_id == admin_account['user_id'],
+    )
+    with SessionLocal.begin() as db:
+        db.scalar(membership).role = 'viewer'
+    assert client.get(url, headers=headers).status_code == 200
+    assert client.post(url, headers=headers, json={'name': 'Denied site'}).status_code == 404
+    with SessionLocal.begin() as db:
+        db.delete(db.scalar(membership))
+    assert client.get(url, headers=headers).status_code == 404
+    assert client.get('/api/v1/auth/me', headers=headers).json()['memberships'] == []
 
 
 def test_cross_tenant_deny(client, admin_account):

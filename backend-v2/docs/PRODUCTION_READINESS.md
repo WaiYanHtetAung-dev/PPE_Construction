@@ -9,6 +9,9 @@
 - [ ] Internal service authentication, replay prevention, CORS/WebSocket policy, SSRF reviews.
 - [ ] Secrets rotation, no public DB/Redis/object store access, SAST/SCA and dependency lock plan.
 
+The [release access review](RELEASE_ACCESS_POLICY.md) records the implemented
+organization permissions and the session policy decisions awaiting sign-off.
+
 ## Data and reliability
 
 - [ ] All DB migrations reviewed and tested from blank DB + preexisting-data snapshot.
