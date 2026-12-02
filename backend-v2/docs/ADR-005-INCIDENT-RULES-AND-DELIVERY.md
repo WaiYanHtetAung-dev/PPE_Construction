@@ -59,6 +59,15 @@ Single-frame incident creation was considered and rejected because ambiguous
 frames cannot establish a violation. Exactly-once transport was considered;
 receiver-side idempotency covers acknowledgement loss with simpler recovery.
 
+The opt-in design here has a generated-track experiment in the normal backend
+pytest suite. Run `python -m pytest -q tests/test_synthetic_helmet_confirmation.py`
+from `backend-v2`. It consumes already-classified observations, exercises the
+three-in-two-seconds window and rejects stale bindings and out-of-order frames.
+An unknown observation clears a pending streak. A gap clears the streak and
+keeps a confirmed episode active until confirmed compliance. Replaying the same
+generated sequence gives the same proposed episode and event identifiers.
+The experiment has no live classifications, database writer or publisher.
+
 ## Acceptance and rollback
 
 Test unknown and ambiguous frames, recovered and expired episodes, stale
