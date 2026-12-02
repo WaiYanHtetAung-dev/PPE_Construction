@@ -1,4 +1,3 @@
-from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from hashlib import sha256
@@ -11,34 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import now_utc
-from app.db.models import AuditLog, Camera, EvidenceAsset, Incident, Organization, OrganizationMembership, Site
+from app.db.models import AuditLog, EvidenceAsset, Organization, OrganizationMembership
 from app.db.session import SessionLocal
-from tests.synthetic_evidence import MAX_BYTES, create_evidence_lab
-
-
-# Generated from an 8x8 solid-color RGB image with no camera input.
-JPEG = b64decode(
-    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof'
-    'Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh'
-    'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR'
-    'CAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAA'
-    'AAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAM'
-    'AwEAAhEDEQA/AIwBqFv/2Q=='
-)
-
-
-def add_incident(db, org_id):
-    site = Site(name='Evidence lab site', organization_id=org_id)
-    db.add(site)
-    db.flush()
-    camera = Camera(name='Evidence lab camera', site_id=site.id, stream_ref='stream:lab/evidence')
-    db.add(camera)
-    db.flush()
-    incident = Incident(organization_id=org_id, site_id=site.id, camera_id=camera.id,
-                        violation_type='synthetic_evidence', detected_at=now_utc())
-    db.add(incident)
-    db.flush()
-    return incident
+from tests.synthetic_evidence import JPEG, MAX_BYTES, DirectoryEvidenceObjects, add_incident, create_evidence_lab
 
 
 @pytest.fixture
@@ -60,7 +34,7 @@ def lab(tmp_path, client, admin_account):
     assert auth.status_code == 200
     root = tmp_path / 'objects'
     writer_token = token_urlsafe(32)
-    app = create_evidence_lab(root, writer_token=writer_token, scope=scope,
+    app = create_evidence_lab(DirectoryEvidenceObjects(root), writer_token=writer_token, scope=scope,
                               fixture_digest=sha256(JPEG).hexdigest())
     with TestClient(app) as evidence:
         yield {

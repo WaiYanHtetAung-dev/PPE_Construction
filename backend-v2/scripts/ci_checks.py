@@ -33,10 +33,11 @@ def media():
         'tests.media_inference_integration', 'tests.media_assignment_integration')
 
 
-def disposable_postgres_url():
+def disposable_postgres_url(database_url=None):
     from sqlalchemy.engine import make_url
 
-    url = make_url(os.environ.get('DATABASE_URL', '')) if os.environ.get('DATABASE_URL') else None
+    value = os.environ.get('DATABASE_URL') if database_url is None else database_url
+    url = make_url(value) if value else None
     if (os.environ.get('APP_ENV') != 'ci' or url is None or url.drivername != 'postgresql+psycopg'
             or url.host not in {'127.0.0.1', 'postgres'} or url.port != 5432
             or url.database != 'ppe_ci' or url.username != 'ppe_ci' or url.query):
@@ -73,6 +74,12 @@ def postgres():
         'tests/test_incident_ingestion.py', 'tests/test_assignment_snapshot.py', '-k', 'postgres')
 
 
+def evidence():
+    disposable_postgres_url()
+    os.environ['PPE_DISPOSABLE_POSTGRES_URL'] = os.environ['DATABASE_URL']
+    run('-m', 'pytest', '-q', 'tests/synthetic_evidence_s3.py')
+
+
 def stack(report=None):
     disposable_postgres_url()
     if sys.platform != 'linux':
@@ -86,7 +93,7 @@ def stack(report=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('check', choices=('backend', 'browser', 'media', 'postgres', 'stack'))
+    parser.add_argument('check', choices=('backend', 'browser', 'media', 'postgres', 'evidence', 'stack'))
     parser.add_argument('--report', type=Path, help='Write a standalone HTML report for the synthetic stack')
     args = parser.parse_args()
     if args.check == 'stack':
@@ -94,4 +101,5 @@ if __name__ == '__main__':
     elif args.report is not None:
         parser.error('--report requires the stack check')
     else:
-        {'backend': backend, 'browser': browser, 'media': media, 'postgres': postgres}[args.check]()
+        {'backend': backend, 'browser': browser, 'media': media, 'postgres': postgres,
+         'evidence': evidence}[args.check]()

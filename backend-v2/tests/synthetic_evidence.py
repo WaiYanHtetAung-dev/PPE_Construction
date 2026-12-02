@@ -1,11 +1,12 @@
 """In-process ADR-007 experiment. These routes are only mounted by the test suite."""
 
+from base64 import b64decode
 from datetime import timedelta
 from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Protocol
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -20,6 +21,71 @@ from app.db.session import get_db
 MAX_BYTES = 1024 * 1024
 TEST_READ_WINDOW = timedelta(minutes=5)
 
+# Generated from an 8x8 solid-color RGB image with no camera input.
+JPEG = b64decode(
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof'
+    'Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh'
+    'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR'
+    'CAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAA'
+    'AAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAM'
+    'AwEAAhEDEQA/AIwBqFv/2Q=='
+)
+
+
+class EvidenceStoreError(RuntimeError):
+    """A private fixture object could not be stored, read or removed."""
+
+
+class EvidenceObjects(Protocol):
+    def put(self, key: str, data: bytes) -> None: ...
+    def read(self, key: str, limit: int) -> bytes: ...
+    def remove(self, key: str) -> None: ...
+
+
+class DirectoryEvidenceObjects:
+    def __init__(self, root: Path):
+        root.mkdir(mode=0o700)
+        self.root = root
+
+    def put(self, key: str, data: bytes) -> None:
+        path = self.root / key
+        created = False
+        try:
+            with path.open('xb') as stream:
+                created = True
+                stream.write(data)
+        except OSError:
+            if created:
+                self.remove(key)
+            raise EvidenceStoreError from None
+
+    def read(self, key: str, limit: int) -> bytes:
+        try:
+            with (self.root / key).open('rb') as stream:
+                return stream.read(limit)
+        except OSError:
+            raise EvidenceStoreError from None
+
+    def remove(self, key: str) -> None:
+        try:
+            (self.root / key).unlink(missing_ok=True)
+        except OSError:
+            raise EvidenceStoreError from None
+
+
+def add_incident(db: Session, org_id: str) -> Incident:
+    site = Site(name='Evidence lab site', organization_id=org_id)
+    db.add(site)
+    db.flush()
+    camera = Camera(name='Evidence lab camera', site_id=site.id, stream_ref='stream:lab/evidence')
+    db.add(camera)
+    db.flush()
+    incident = Incident(organization_id=org_id, site_id=site.id, camera_id=camera.id,
+                        violation_type='synthetic_evidence', detected_at=now_utc())
+    db.add(incident)
+    db.flush()
+    return incident
+
 
 def _incident_query(organization_id: str, incident_id: str):
     return (
@@ -31,20 +97,18 @@ def _incident_query(organization_id: str, incident_id: str):
     )
 
 
-def _read_object(path: Path) -> bytes:
+def _read_object(objects: EvidenceObjects, key: str) -> bytes:
     try:
-        with path.open('rb') as stream:
-            return stream.read(MAX_BYTES + 1)
-    except OSError:
+        return objects.read(key, MAX_BYTES + 1)
+    except EvidenceStoreError:
         raise HTTPException(503, 'Evidence storage unavailable') from None
 
 
 def create_evidence_lab(
-    object_root: Path, *, writer_token: str, scope: tuple[str, str, str], fixture_digest: str,
+    objects: EvidenceObjects, *, writer_token: str, scope: tuple[str, str, str], fixture_digest: str,
 ) -> FastAPI:
-    """Keep the object directory and one permitted JPEG private to a disposable lab."""
+    """Restrict the disposable lab to one permitted JPEG and camera scope."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    object_root.mkdir(mode=0o700)
     write_lock = Lock()
     organization, site, camera = scope
 
@@ -68,7 +132,6 @@ def create_evidence_lab(
 
         asset_id = uuid5(NAMESPACE_URL, f'ppe-synthetic-evidence:{incident_id}')
         object_key = f'{asset_id.hex}-{fixture_digest}.jpg'
-        path = object_root / object_key
         with write_lock:
             incident = db.scalar(_incident_query(organization, str(incident_id)).where(
                 Incident.site_id == site, Incident.camera_id == camera,
@@ -79,23 +142,25 @@ def create_evidence_lab(
             if existing is not None:
                 if existing.incident_id != incident.id or existing.object_key != object_key:
                     raise HTTPException(409, 'Evidence conflict')
-                if not compare_digest(sha256(_read_object(path)).hexdigest(), fixture_digest):
+                if not compare_digest(sha256(_read_object(objects, object_key)).hexdigest(), fixture_digest):
                     raise HTTPException(503, 'Evidence integrity check failed')
                 response.status_code = 200
                 return {'id': str(asset_id)}
 
-            created = False
             try:
-                with path.open('xb') as stream:
-                    created = True
-                    stream.write(data)
+                objects.put(object_key, bytes(data))
+            except EvidenceStoreError:
+                raise HTTPException(503, 'Evidence storage unavailable') from None
+            try:
                 db.add(EvidenceAsset(id=str(asset_id), incident_id=incident.id,
                                      object_key=object_key, media_type='image/jpeg'))
                 db.commit()
             except Exception:
                 db.rollback()
-                if created:
-                    path.unlink(missing_ok=True)
+                try:
+                    objects.remove(object_key)
+                except EvidenceStoreError:
+                    raise HTTPException(503, 'Evidence cleanup unavailable') from None
                 raise
         return {'id': str(asset_id)}
 
@@ -124,7 +189,7 @@ def create_evidence_lab(
         object_key = f'{asset_id.hex}-{fixture_digest}.jpg'
         if asset.object_key != object_key or asset.media_type != 'image/jpeg':
             raise HTTPException(503, 'Evidence integrity check failed')
-        data = _read_object(object_root / object_key)
+        data = _read_object(objects, object_key)
         if not compare_digest(sha256(data).hexdigest(), fixture_digest):
             raise HTTPException(503, 'Evidence integrity check failed')
         db.add(AuditLog(organization_id=org_id, actor_user_id=user.id, action='evidence.downloaded',

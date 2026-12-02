@@ -67,12 +67,25 @@ ownership on each request, and audits successful access. The test verifies
 retry, concurrent writes in one process, rollback, cross-tenant denial and a
 short test-only read window against the same-origin API shape.
 
-The next integration candidate is a private S3-compatible bucket with
-separate writer and reader identities. Provider selection, real JPEG validation
-and metadata stripping, PostgreSQL lifecycle fields, multi-process recovery,
-and deployed routes require the approved design and their own acceptance tests.
-The experiment runs in the existing pytest suite and mounts its routes in a
-test app only.
+A second check exercises boto3 against an isolated Moto S3 emulator. It verifies
+conditional object creation, replay, bounded reads, integrity failures, rollback
+cleanup, and tenant authorization using the same test app. On GitHub Actions it runs
+against migrated PostgreSQL with changes scoped to a rolled-back fixture
+transaction. With the test dependencies installed, it can also run locally
+against disposable SQLite:
+
+```powershell
+python -m pip install -r requirements-dev.txt -r requirements-evidence-test.txt
+python -m pytest -q tests/synthetic_evidence_s3.py
+```
+
+The shared `python scripts/ci_checks.py evidence` command requires the migrated
+`ppe_ci` PostgreSQL service and the same environment as the `postgres` check.
+It is portable to GitLab CI. Moto verifies the object API behavior. A private
+provider's IAM enforcement, encryption, certificate chain and object lifecycle
+need acceptance on that provider. The production bucket, writer and reader
+roles, real JPEG validation and metadata stripping, PostgreSQL lifecycle fields,
+multi-process recovery, and deployed routes remain subject to design approval.
 
 ## Acceptance and rollback
 

@@ -69,6 +69,10 @@ jobs:
       - name: Install synthetic media tools
         run: sh scripts/install-synthetic-media-ci.sh
       - run: python scripts/ci_checks.py postgres
+      - name: Exercise synthetic evidence with S3 emulation and migrated PostgreSQL
+        run: |
+          python -m pip install -r requirements-evidence-test.txt
+          python scripts/ci_checks.py evidence
       - name: Exercise disposable HTTPS assignment and ONNX stack
         run: PPE_MEDIAMTX="$RUNNER_TEMP/mediamtx" python scripts/ci_checks.py stack --report "$RUNNER_TEMP/synthetic-pilot.html"
       - name: Upload synthetic pilot diagnostics
