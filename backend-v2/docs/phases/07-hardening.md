@@ -36,7 +36,26 @@ Use explicitly agreed SLO and RTO/RPO. No pre-made FPS guarantees; performance r
 | P7-09 | Expired evidence retention | Hold/expiry fixtures exist | Run purge and access deleted evidence | Policy enforcement and deletion audit |
 | P7-10 | TLS/network exposure | Staging environment deployed | Inspect ports/auth and attempt prohibited access | Only approved public routes, TLS and service identities |
 
-## Exit criteria
+## Release monitoring and recovery
+
+Use `python scripts/release_health.py --origin https://approved-origin` from
+`backend-v2` as the web and database monitor. Add `--ca-file` for an approved
+private CA. The probe returns exit 0 when both checks agree with the API
+contract and exit 1 on failure. It verifies TLS, bounds each request and
+reports status and elapsed time without printing upstream bodies. Add an alert
+in the selected monitor for sustained failures or out-of-budget latency.
+
+| Verify during rehearsal | Suggested owner action |
+|---|---|
+| Liveness fails | Application on-call checks ingress, TLS and the application process |
+| Liveness succeeds but readiness fails | Database on-call checks database connectivity and saturation |
+| Authenticated media metrics show persistent reconnects, drops, high queue depth or an offline stream | Media on-call checks publisher and gateway health |
+| Pending outbox age or publish retries rise beyond the agreed budget | Events on-call checks receiver health and reconciles outstanding event IDs |
+| WAL archive becomes stale or restore verification fails | Database on-call verifies archive continuity and invokes the approved recovery runbook |
+
+Before enabling alerts, record the actual destinations, thresholds, escalation
+owners, and maintenance suppression. Check alert and recovery notifications
+using simulated outages without routing them to production recipients.
 
 The disposable PostgreSQL restore workflow also rehearses point-in-time
 recovery. It starts from a physical base backup, archives WAL, restores to a
@@ -45,6 +64,12 @@ row. A later source mutation must be absent from the paused restored cluster.
 `PPE_POSTGRES_PITR` reports startup-to-verification time with the backup and
 WAL already local. Production RPO/RTO approval and an off-host restore drill
 still need the real archival storage, retention policy and a release owner.
+Backup and WAL object retention must preserve a continuous recoverable chain
+for each approved target. Run an isolated off-host restore before approving
+recovery objectives, and record the recovered point and measured restoration
+time.
+
+## Exit criteria
 
 - [ ] All required cases for this phase run and their results are documented (not just specified).
 - [ ] Negative auth/tenant/secret cases included for changed routes and workers.
