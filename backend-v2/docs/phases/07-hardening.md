@@ -38,6 +38,14 @@ Use explicitly agreed SLO and RTO/RPO. No pre-made FPS guarantees; performance r
 
 ## Exit criteria
 
+The disposable PostgreSQL restore workflow also rehearses point-in-time
+recovery. It starts from a physical base backup, archives WAL, restores to a
+named point, and checks the migrated schema revision and a synthetic camera
+row. A later source mutation must be absent from the paused restored cluster.
+`PPE_POSTGRES_PITR` reports startup-to-verification time with the backup and
+WAL already local. Production RPO/RTO approval and an off-host restore drill
+still need the real archival storage, retention policy and a release owner.
+
 - [ ] All required cases for this phase run and their results are documented (not just specified).
 - [ ] Negative auth/tenant/secret cases included for changed routes and workers.
 - [ ] CI green, PostgreSQL migrations validated, contracts reviewed and exported if changed.

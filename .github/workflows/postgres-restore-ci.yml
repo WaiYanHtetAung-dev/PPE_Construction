@@ -7,6 +7,7 @@ on:
       - 'backend-v2/alembic.ini'
       - 'backend-v2/requirements*.txt'
       - 'backend-v2/tests/postgres_restore_acceptance.py'
+      - 'backend-v2/scripts/rehearse-postgres-pitr-ci.sh'
       - '.github/workflows/postgres-restore-ci.yml'
   push:
     branches: ['main', 'feature/**', 'fix/**']
@@ -15,6 +16,7 @@ on:
       - 'backend-v2/alembic.ini'
       - 'backend-v2/requirements*.txt'
       - 'backend-v2/tests/postgres_restore_acceptance.py'
+      - 'backend-v2/scripts/rehearse-postgres-pitr-ci.sh'
       - '.github/workflows/postgres-restore-ci.yml'
   workflow_dispatch:
 
@@ -131,3 +133,8 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://ppe_ci:ppe_ci_nonproduction@127.0.0.1:5432/ppe_restore_ci
         run: python -m tests.postgres_restore_acceptance verify
+      - name: Rehearse point-in-time recovery from archived WAL
+        shell: bash
+        env:
+          POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+        run: bash scripts/rehearse-postgres-pitr-ci.sh
