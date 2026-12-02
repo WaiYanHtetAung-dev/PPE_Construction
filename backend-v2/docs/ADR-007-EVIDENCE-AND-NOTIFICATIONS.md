@@ -51,6 +51,29 @@ WebSockets. A bounded same-origin download can recheck current membership on
 every request and keeps storage credentials and URLs private. The polling feed
 allows durable replay and reuses current request authentication.
 
+## Synthetic evidence experiment
+
+Run from `backend-v2` with the existing backend development dependencies:
+
+```powershell
+python -m pytest -q tests/test_synthetic_evidence.py
+```
+
+The test app writes one generated JPEG per incident to a private temporary
+directory. It records its opaque reference in SQLite using the existing
+`evidence_assets` schema and checks the object's SHA-256 before returning it.
+The candidate download verifies the session, administrator role and incident
+ownership on each request, and audits successful access. The test verifies
+retry, concurrent writes in one process, rollback, cross-tenant denial and a
+short test-only read window against the same-origin API shape.
+
+The next integration candidate is a private S3-compatible bucket with
+separate writer and reader identities. Provider selection, real JPEG validation
+and metadata stripping, PostgreSQL lifecycle fields, multi-process recovery,
+and deployed routes require the approved design and their own acceptance tests.
+The experiment runs in the existing pytest suite and mounts its routes in a
+test app only.
+
 ## Acceptance and rollback
 
 Test wrong-tenant and revoked access, expired assets, checksum mismatch,
