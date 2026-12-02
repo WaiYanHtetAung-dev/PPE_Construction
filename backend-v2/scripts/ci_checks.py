@@ -71,7 +71,8 @@ def postgres():
     os.environ['PPE_DISPOSABLE_POSTGRES_URL'] = os.environ['DATABASE_URL']
     run('-m', 'pytest', '-q', 'tests/test_platform_models.py', 'tests/test_camera_models.py',
         'tests/test_model_verification.py', 'tests/test_inference_worker.py',
-        'tests/test_incident_ingestion.py', 'tests/test_assignment_snapshot.py', '-k', 'postgres')
+        'tests/test_incident_ingestion.py', 'tests/test_assignment_snapshot.py',
+        'tests/test_release_settings.py', '-k', 'postgres')
 
 
 def evidence():

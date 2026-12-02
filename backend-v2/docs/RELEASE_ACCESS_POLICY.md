@@ -45,6 +45,17 @@ works within its scope, and logs and browser payloads contain no secrets.
 Document who may page, rotate, disable, or restore an identity. Keep the
 database, worker, assignment and eligibility services on private networks.
 
+Configure the API and Alembic with `APP_ENV=production` and either
+`DATABASE_URL_FILE` pointing to a read-only mounted secret containing one
+UTF-8 SQLAlchemy PostgreSQL URL, or an operator-injected `DATABASE_URL`.
+The file limit is 4096 bytes. Use the `postgresql+psycopg` driver and an
+explicit database name. The application refuses ambiguous inputs, the
+development password, public API docs and wildcard CORS in production.
+For same-origin deployments, leave the CORS list empty. Restart the API with
+the replacement secret after rotating the database credential. Validate
+readiness and migration state before rolling out the new deployment.
+Store the real URL in the approved secret store.
+
 Run `python -m pytest -q tests/test_api.py tests/test_camera_models.py
 tests/test_model_catalog.py` from `backend-v2`. Record staging TLS, ingress
 throttling, credential revocation and role-matrix evidence alongside
