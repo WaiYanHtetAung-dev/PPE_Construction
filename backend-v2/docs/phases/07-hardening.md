@@ -64,13 +64,18 @@ Before enabling alerts, record the actual destinations, thresholds, escalation
 owners, and maintenance suppression. Check alert and recovery notifications
 using simulated outages without routing them to production recipients.
 
-The disposable PostgreSQL restore workflow also rehearses point-in-time
-recovery. It starts from a physical base backup, archives WAL, restores to a
-named point, and checks the migrated schema revision and a synthetic camera
-row. A later source mutation must be absent from the paused restored cluster.
-`PPE_POSTGRES_PITR` reports startup-to-verification time with the backup and
-WAL already local. Production RPO/RTO approval and an off-host restore drill
-still need the real archival storage, retention policy and a release owner.
+The [disposable PostgreSQL restore workflow](../../../.github/workflows/postgres-restore-ci.yml)
+also rehearses point-in-time recovery. In that workflow, run
+`bash scripts/rehearse-postgres-pitr-ci.sh` after the logical restore checks.
+It stops the disposable source and copies the physical base backup and
+archived WAL through runner scratch storage into a new container with no
+network access. `pg_verifybackup` checks the copied base backup before
+recovery starts. The recovered cluster must pause at the named point with the
+expected schema revision and camera row, excluding the later source mutation.
+`PPE_POSTGRES_PITR` reports time from the start of the transfer through recovery
+verification. Both containers use the same disposable runner. Production
+RPO/RTO approval and off-host recovery still require the real archival storage,
+retention policy and a release owner.
 Backup and WAL object retention must preserve a continuous recoverable chain
 for each approved target. Run an isolated off-host restore before approving
 recovery objectives, and record the recovered point and measured restoration
