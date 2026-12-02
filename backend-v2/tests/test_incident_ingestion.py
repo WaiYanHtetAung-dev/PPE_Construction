@@ -1,3 +1,4 @@
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -7,12 +8,13 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db.models import AuditLog, Camera, Incident, IncidentOutbox, Organization, OrganizationMembership, Site, utcnow
 from app.db.session import SessionLocal, get_db
 from app.incident_ingestion import create_ingestion
-from app.scripts import incident_outbox
+from app.scripts import incident_outbox, outbox_status
 
 PATH = '/internal/v1/incidents'
 SECRET = 'synthetic-ingestion-credential-for-tests'
@@ -81,6 +83,45 @@ def test_outbox_failure_rolls_back_incident():
             assert db.get(IncidentOutbox, payload['event_id']) is None
         app.dependency_overrides.clear()
         assert internal.post(PATH, json=payload, headers=HEADERS).status_code == 201
+
+
+def test_outbox_metrics_count_only_pending_rows_and_dont_expose_ids(monkeypatch, capsys):
+    with SessionLocal.begin() as db:
+        payload = seed(db)
+    events = [payload | {'event_id': str(uuid4())} for _ in range(4)]
+    with TestClient(create_ingestion(SECRET)) as internal:
+        for event_payload in events:
+            assert internal.post(PATH, json=event_payload, headers=HEADERS).status_code == 201
+    now = utcnow()
+    with SessionLocal.begin() as db:
+        entries = [db.get(IncidentOutbox, event_payload['event_id']) for event_payload in events]
+        entries[0].created_at = now - timedelta(seconds=30)
+        entries[1].attempts, entries[1].retry_at = 1, now + timedelta(seconds=5)
+        entries[2].attempts, entries[2].retry_at = 2, now
+        entries[3].published_at = now
+        entries[3].created_at = now - timedelta(days=1)
+    monkeypatch.setattr(outbox_status, 'utcnow', lambda: now)
+    assert outbox_status.main(['--fail-at-age-seconds', '30']) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        'pending': 3, 'due': 2, 'retrying': 2, 'oldest_pending_seconds': 30,
+    }
+    with SessionLocal() as db:
+        assert db.get(IncidentOutbox, events[1]['event_id']).attempts == 1
+        assert db.get(IncidentOutbox, events[0]['event_id']).published_at is None
+
+
+def test_outbox_status_on_empty_queue_and_database_error(monkeypatch, capsys):
+    assert outbox_status.main(['--fail-at-age-seconds', '10']) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        'pending': 0, 'due': 0, 'retrying': 0, 'oldest_pending_seconds': None,
+    }
+
+    def unavailable():
+        raise OperationalError(None, None, Exception('synthetic private database details'))
+
+    monkeypatch.setattr(outbox_status, 'SessionLocal', unavailable)
+    assert outbox_status.main([]) == 2
+    assert json.loads(capsys.readouterr().out) == {'status': 'outbox_unavailable'}
 
 
 def test_outbox_retry_retains_event_identity_and_marks_success(monkeypatch):

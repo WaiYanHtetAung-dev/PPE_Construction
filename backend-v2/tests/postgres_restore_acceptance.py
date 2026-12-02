@@ -85,11 +85,12 @@ def verify():
     from fastapi.testclient import TestClient
     from sqlalchemy import select
 
-    from app.db.models import AuditLog, IncidentOutbox
+    from app.db.models import AuditLog, IncidentOutbox, utcnow
     from app.db.session import SessionLocal
     from app.incident_ingestion import create_ingestion
     from app.main import app
     from app.scripts.incident_outbox import DeliveryResult, deliver_one
+    from app.scripts.outbox_status import inspect_pending
 
     with TestClient(app) as client:
         assert client.get('/health/ready').status_code == 200
@@ -111,6 +112,8 @@ def verify():
 
     with SessionLocal() as db:
         pending, delivered = db.get(IncidentOutbox, PENDING), db.get(IncidentOutbox, DELIVERED)
+        status = inspect_pending(db, utcnow())
+        assert (status.pending, status.due, status.retrying) == (1, 0, 1)
         assert (pending.attempts, pending.retry_at, pending.published_at) == (2, RETRY_AT, None)
         assert delivered.attempts == 1 and delivered.retry_at is None and delivered.published_at is not None
         assert states == {pending.incident_id: 'acknowledged', delivered.incident_id: 'open'}

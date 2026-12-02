@@ -53,6 +53,13 @@ in the selected monitor for sustained failures or out-of-budget latency.
 | Pending outbox age or publish retries rise beyond the agreed budget | Events on-call checks receiver health and reconciles outstanding event IDs |
 | WAL archive becomes stale or restore verification fails | Database on-call verifies archive continuity and invokes the approved recovery runbook |
 
+Run `python -m app.scripts.outbox_status` from `backend-v2` with an operational
+database identity allowed to read the outbox. It reports aggregate pending,
+due and retrying counts and oldest pending age. Supply
+`--fail-at-age-seconds` with the approved alert threshold to return exit 1
+when the threshold is reached. Exit 2 indicates database unavailability.
+Use a bounded connect timeout and an external command deadline in the monitor.
+
 Before enabling alerts, record the actual destinations, thresholds, escalation
 owners, and maintenance suppression. Check alert and recovery notifications
 using simulated outages without routing them to production recipients.
