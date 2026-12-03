@@ -174,7 +174,8 @@ export default function App() {
     memberships.find((item) => item.organization_id === selectedOrg)?.organization_id ??
     memberships[0]?.organization_id;
   const role: Role =
-    memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer";
+    (memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer")
+      .toLowerCase() as Role;
   const isAdmin = role === "admin";
   const activePage: Page =
     !isAdmin && (page === "models" || page === "users") ? "overview" : page;
@@ -248,6 +249,12 @@ export default function App() {
   useEffect(() => {
     document.title = navigation[activePage].title + " | SiteGuard";
   }, [activePage]);
+
+  useEffect(() => {
+    if (isAdmin || (page !== "users" && page !== "models")) return;
+    setNotice({ error: true, message: "Admin access is required for this section." });
+    location.hash = "overview";
+  }, [page, isAdmin]);
 
   useEffect(() => {
     if (!showMenu) return;
