@@ -117,9 +117,16 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
             page.get_by_role('button', name='Sign in').click()
         assert login.value.status == 200
         token = login.value.json()['access_token']
-        assert page.request.get(f'{smoke_origin}{prefix}/users', headers={
-            'Authorization': f'Bearer {token}',
-        }).status == 404
+        auth = {'Authorization': f'Bearer {token}'}
+        members = page.request.get(f'{smoke_origin}{prefix}/users', headers=auth)
+        assert members.status == 200
+        assert {item['email'] for item in members.json()} == {admin_account['email']}
+        created = page.request.post(f'{smoke_origin}{prefix}/users', headers=auth, data={
+            'email': 'smoke-viewer@example.com',
+            'password': 'smoke-viewer-password',
+            'role': 'viewer',
+        })
+        assert created.status == 201 and created.json()['role'] == 'viewer'
 
         expect(sign_in_heading).to_have_count(0)
         expect(page.get_by_text('Smoke Test Site', exact=True).first).to_be_visible()
