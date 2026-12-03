@@ -1,62 +1,159 @@
-export type PageId =
-  | "overview"
-  | "live"
-  | "cameras"
-  | "incidents"
-  | "reports"
-  | "models"
-  | "settings";
+export type Role = "admin" | "operator" | "viewer";
 
-export type Severity = "critical" | "high" | "medium" | "low";
-export type CameraStatus = "online" | "offline" | "maintenance";
+export type Membership = {
+  organization_id: string;
+  role: Role;
+};
 
-export interface Camera {
+export type Me = {
+  id: string;
+  email: string;
+  memberships: Membership[];
+};
+
+export type LoginResponse = {
+  access_token: string;
+  token_type: string;
+  expires_at: string;
+};
+
+export type Site = {
+  id: string;
+  organization_id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+};
+
+export type CameraRecord = {
+  id: string;
+  site_id: string;
+  name: string;
+  stream_ref: string;
+  enabled: boolean;
+  created_at: string;
+};
+
+export type IncidentStatus = "open" | "acknowledged" | "resolved";
+
+export type IncidentRecord = {
+  id: string;
+  organization_id: string;
+  site_id: string;
+  camera_id: string | null;
+  model_version_id: string | null;
+  status: IncidentStatus;
+  violation_type: string;
+  detected_at: string;
+  created_at: string;
+};
+
+export type IncidentPage = {
+  items: IncidentRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type ModelRecord = {
+  id: string;
+  model_key: string;
+  version: string;
+};
+
+export type ModelPage = {
+  items: ModelRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type Member = {
+  id: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type MediaState = "disabled" | "not_monitored" | "offline" | "online";
+
+export type AssignmentModel = {
+  id: string;
+  model_key: string;
+  version: string;
+};
+
+export type Assignment = {
+  revision: number;
+  model_version: AssignmentModel | null;
+};
+
+export type MediaStatus = {
+  state: MediaState;
+  preview_available: boolean;
+};
+
+export type CameraStatus = "Online" | "Offline" | "Maintenance";
+
+export type Camera = {
   id: string;
   name: string;
   zone: string;
   status: CameraStatus;
-  fps: number;
-  resolution: string;
-  image: string;
-  lastSeen: string;
-  detections: number;
-}
+  posterUrl: string | null;
+  streamUrl: string | null;
+  modelId: string | null;
+  enabled: boolean;
+  siteId: string;
+  streamRef: string;
+  mediaState: MediaState | null;
+};
 
-export interface Incident {
+export type Incident = {
   id: string;
-  type: string;
-  camera: string;
-  zone: string;
+  violation: string;
+  cameraId: string;
+  severity: "High" | "Medium" | "Low";
+  status: "Open" | "Acknowledged" | "Resolved";
   occurredAt: string;
-  severity: Severity;
-  status: "Open" | "Reviewing" | "Resolved";
-  confidence: number;
-  assignee: string;
-}
+  imageUrl?: string;
+  rawStatus: IncidentStatus;
+  siteId: string;
+};
 
-export interface Metric {
-  label: string;
-  value: string;
-  change: string;
-  direction: "up" | "down" | "neutral";
-  icon: string;
-  tone: "blue" | "green" | "orange" | "red";
-}
-
-export interface ModelVersion {
+export type Model = {
+  id: string;
+  name: string;
   version: string;
-  status: "Deployed" | "Ready" | "Training";
-  precision: number;
-  recall: number;
-  map: number;
-  createdAt: string;
-  dataset: string;
-}
+  status: "Production" | "Available";
+  classes: string[];
+  precision: number | null;
+};
 
-export interface DashboardSnapshot {
-  metrics: Metric[];
+export type DailyMetrics = {
+  date: string;
+  compliance: number | null;
+  violations: number;
+  workers: number;
+};
+
+export type Settings = {
+  siteName: string;
+  timezone: string;
+  emailAlerts: boolean;
+  offlineAlerts: boolean;
+};
+
+export type SiteData = {
   cameras: Camera[];
   incidents: Incident[];
-  weeklyCompliance: number[];
-  siteCompliance: { label: string; value: number; color: string }[];
-}
+  models: Model[];
+  history: DailyMetrics[];
+  settings: Settings;
+  observedAt: string;
+  sites: Site[];
+  members: Member[];
+};
+
+export type Period = 7 | 14 | 30;

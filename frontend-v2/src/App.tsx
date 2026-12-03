@@ -1,959 +1,913 @@
-import { useEffect, useMemo, useState } from "react";
-import { safetyApi } from "./services/safetyApi";
-import type { Camera, DashboardSnapshot, Incident, ModelVersion, PageId } from "./types";
-import { Button, Card, Icon, Progress, SectionHeader, StatusPill, Toggle } from "./components/ui";
+import {
+  Activity,
+  Bell,
+  CalendarDays,
+  Camera as CameraIcon,
+  ChevronDown,
+  CircleAlert,
+  FileBarChart2,
+  HardHat,
+  Layers3,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Radio,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Users,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { api, ApiError } from "./api";
+import { Badge, CameraFeed, dateLabel, Dialog, ModelAssignmentDialog } from "./components";
+import {
+  IncidentsPage,
+  LivePage,
+  ModelsPage,
+  Overview,
+  ReportsPage,
+  SettingsPage,
+  SitesPage,
+  UsersPage,
+} from "./pages";
+import type {
+  Camera,
+  CameraRecord,
+  DailyMetrics,
+  Incident,
+  IncidentRecord,
+  Me,
+  Member,
+  Model,
+  Period,
+  Role,
+  Settings,
+  SiteData,
+} from "./types";
 
-const pages: { id: PageId; label: string; icon: string }[] = [
-  { id: "overview", label: "Overview", icon: "overview" },
-  { id: "live", label: "Live monitoring", icon: "live" },
-  { id: "cameras", label: "Cameras", icon: "camera" },
-  { id: "incidents", label: "PPE incidents", icon: "incident" },
-  { id: "reports", label: "Reports", icon: "report" },
-  { id: "models", label: "Model management", icon: "model" },
-  { id: "settings", label: "Settings", icon: "settings" },
-];
-
-const titles: Record<PageId, [string, string]> = {
-  overview: ["Safety overview", "Monitor compliance and site operations in real time."],
-  live: ["Live CCTV monitoring", "AI-assisted video feeds across all active site zones."],
-  cameras: ["Camera management", "Configure and monitor connected video sources."],
-  incidents: ["PPE incidents", "Review, assign, and resolve safety violations."],
-  reports: ["Reports & analytics", "Explore safety trends and export compliance data."],
-  models: ["Model management", "Manage detection models and monitor performance."],
-  settings: ["Settings", "Configure workspace preferences and alert policies."],
+const navigation = {
+  overview: { label: "Overview", title: "Safety overview", icon: LayoutDashboard },
+  live: { label: "Live Monitoring", title: "Live CCTV monitoring", icon: Radio },
+  cameras: { label: "Sites & Cameras", title: "Sites and cameras", icon: CameraIcon },
+  incidents: { label: "PPE Incidents", title: "PPE incidents", icon: CircleAlert },
+  reports: { label: "Reports", title: "Safety reports", icon: FileBarChart2 },
+  models: { label: "Model Management", title: "Model management", icon: Layers3 },
+  users: { label: "Users & Permissions", title: "Users and permissions", icon: Users },
+  settings: { label: "Settings", title: "Settings", icon: SettingsIcon },
 };
 
-function App() {
-  const [page, setPage] = useState<PageId>("overview");
-  const [sidebar, setSidebar] = useState(false);
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
-  const [models, setModels] = useState<ModelVersion[]>([]);
+type Page = keyof typeof navigation;
+const routes = Object.keys(navigation) as Page[];
+const SESSION_KEY = "siteguard.token";
+const EXPIRY_KEY = "siteguard.expires";
+const SETTINGS_KEY = "siteguard.settings";
 
-  useEffect(() => {
-    Promise.all([safetyApi.getDashboard(), safetyApi.getModels()]).then(([data, versions]) => {
-      setSnapshot(data);
-      setModels(versions);
-    });
+function currentPage(): Page {
+  const route = location.hash.slice(1);
+  return routes.find((page) => page === route) ?? "overview";
+}
+
+function titleCase(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function severityFor(violation: string): Incident["severity"] {
+  const value = violation.toLowerCase();
+  if (value.includes("helmet") || value.includes("harness") || value.includes("fall")) {
+    return "High";
+  }
+  if (value.includes("vest") || value.includes("glove") || value.includes("goggle")) {
+    return "Medium";
+  }
+  return "Low";
+}
+
+function toCamera(record: CameraRecord, zone: string): Camera {
+  return {
+    id: record.id,
+    name: record.name,
+    zone,
+    status: record.enabled ? "Online" : "Offline",
+    posterUrl: null,
+    streamUrl: null,
+    modelId: null,
+    enabled: record.enabled,
+    siteId: record.site_id,
+    streamRef: record.stream_ref,
+    mediaState: null,
+  };
+}
+
+function buildHistory(incidents: IncidentRecord[], days = 30): DailyMetrics[] {
+  const buckets = new Map<string, { total: number; resolved: number }>();
+  const now = new Date();
+  for (let index = days - 1; index >= 0; index--) {
+    const date = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - index),
+    );
+    buckets.set(date.toISOString().slice(0, 10), { total: 0, resolved: 0 });
+  }
+  for (const incident of incidents) {
+    const key = new Date(incident.detected_at).toISOString().slice(0, 10);
+    const bucket = buckets.get(key);
+    if (!bucket) continue;
+    bucket.total += 1;
+    if (incident.status === "resolved") bucket.resolved += 1;
+  }
+  return [...buckets].map(([date, bucket]) => ({
+    date,
+    compliance: bucket.total ? Math.round((bucket.resolved / bucket.total) * 100) : null,
+    violations: bucket.total,
+    workers: 0,
+  }));
+}
+
+function loadSettings(siteName: string): Settings {
+  const fallback: Settings = {
+    siteName,
+    timezone: "Asia/Yangon",
+    emailAlerts: true,
+    offlineAlerts: true,
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return fallback;
+    const saved = JSON.parse(raw) as Partial<Settings>;
+    return {
+      ...fallback,
+      ...saved,
+      siteName: saved.siteName?.trim() || fallback.siteName,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [page, setPage] = useState<Page>(currentPage);
+  const [data, setData] = useState<SiteData>();
+  const [loadError, setLoadError] = useState("");
+  const [period, setPeriod] = useState<Period>(7);
+  const [preview, setPreview] = useState<Camera>();
+  const [modelCamera, setModelCamera] = useState<Camera>();
+  const [showMenu, setShowMenu] = useState(false);
+  const [notifications, setNotifications] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
+  const [busy, setBusy] = useState(false);
+  const [attempt, retry] = useState(0);
+  const pending = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const menuClose = useRef<HTMLButtonElement>(null);
+
+  const memberships = me?.memberships ?? [];
+  const organizationId =
+    memberships.find((item) => item.organization_id === selectedOrg)?.organization_id ??
+    memberships[0]?.organization_id;
+  const role: Role =
+    memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer";
+  const isAdmin = role === "admin";
+  const canOperate = role === "admin" || role === "operator";
+  const activePage: Page =
+    !isAdmin && (page === "users" || page === "models") ? "overview" : page;
+  const visibleRoutes = routes.filter(
+    (route) => isAdmin || (route !== "users" && route !== "models"),
+  );
+
+  const expireSession = useCallback(() => {
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(EXPIRY_KEY);
+    setToken(null);
+    setMe(null);
+    setExpiresAt(null);
+    setData(undefined);
+    setSelectedOrg(null);
+    setAuthError("Your session has ended. Sign in again.");
   }, []);
 
-  if (!snapshot)
+  useEffect(() => {
+    const saved = sessionStorage.getItem(SESSION_KEY);
+    if (!saved) {
+      setBooting(false);
+      return;
+    }
+    let active = true;
+    api
+      .me(saved)
+      .then((user) => {
+        if (!active) return;
+        setToken(saved);
+        setMe(user);
+        setExpiresAt(sessionStorage.getItem(EXPIRY_KEY));
+      })
+      .catch(() => {
+        sessionStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(EXPIRY_KEY);
+      })
+      .finally(() => {
+        if (active) setBooting(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token || !expiresAt) return;
+    const remaining = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(remaining)) return;
+    if (remaining <= 0) {
+      expireSession();
+      return;
+    }
+    const timer = setTimeout(expireSession, remaining);
+    return () => clearTimeout(timer);
+  }, [token, expiresAt, expireSession]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setPage(currentPage());
+      setShowMenu(false);
+      requestAnimationFrame(() => heading.current?.focus());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    document.title = navigation[activePage].title + " | SiteGuard";
+  }, [activePage]);
+
+  useEffect(() => {
+    if (!showMenu) return;
+    menuClose.current?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowMenu(false);
+        requestAnimationFrame(() => menuToggle.current?.focus());
+      }
+    };
+    const desktop = window.matchMedia("(min-width: 961px)");
+    const resize = () => {
+      if (desktop.matches) setShowMenu(false);
+    };
+    document.addEventListener("keydown", escape);
+    desktop.addEventListener("change", resize);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      desktop.removeEventListener("change", resize);
+    };
+  }, [showMenu]);
+
+  useEffect(() => {
+    if (!token || !organizationId) return;
+    const authToken = token;
+    const orgId = organizationId;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function refresh() {
+      try {
+        const [sites, incidentPage] = await Promise.all([
+          api.sites(orgId, authToken, controller.signal),
+          api.incidents(orgId, authToken, controller.signal),
+        ]);
+        const cameraLists = await Promise.all(
+          sites.map((site) =>
+            api.cameras(orgId, site.id, authToken, controller.signal),
+          ),
+        );
+        const modelPage = isAdmin
+          ? await api.models(orgId, authToken, controller.signal)
+          : null;
+        const members = isAdmin ? await api.members(orgId, authToken) : [];
+        if (controller.signal.aborted) return;
+
+        const siteNames = new Map<string, string>(sites.map((site) => [site.id, site.name]));
+        const cameras = cameraLists
+          .flat()
+          .map((record) => toCamera(record, siteNames.get(record.site_id) ?? "Unassigned"));
+        const incidents: Incident[] = incidentPage.items.map((item) => ({
+          id: item.id,
+          violation: item.violation_type,
+          cameraId: item.camera_id ?? "unassigned",
+          severity: severityFor(item.violation_type),
+          status: titleCase(item.status) as Incident["status"],
+          occurredAt: item.detected_at,
+          rawStatus: item.status,
+          siteId: item.site_id,
+        }));
+        const models: Model[] = (modelPage?.items ?? []).map((item) => ({
+          id: item.id,
+          name: item.model_key,
+          version: item.version,
+          status: "Available",
+          classes: [],
+          precision: null,
+        }));
+
+        setData({
+          cameras,
+          incidents,
+          models,
+          history: buildHistory(incidentPage.items),
+          settings: loadSettings(sites[0]?.name ?? "Construction site"),
+          observedAt: new Date().toISOString(),
+          sites,
+          members,
+        });
+        setLoadError("");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 401) {
+          expireSession();
+          return;
+        }
+        setLoadError(
+          error instanceof Error ? error.message : "Could not load site data.",
+        );
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 10000);
+      }
+    }
+
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [token, organizationId, isAdmin, attempt, expireSession]);
+
+  async function submitLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError("");
+    const fields = new FormData(event.currentTarget);
+    const email = String(fields.get("email")).trim();
+    const password = String(fields.get("password"));
+    if (!email || !password) return;
+    setLoginBusy(true);
+    try {
+      const session = await api.login(email, password);
+      const user = await api.me(session.access_token);
+      if (!user.memberships.length) {
+        setAuthError("This account is not a member of any organization.");
+        return;
+      }
+      sessionStorage.setItem(SESSION_KEY, session.access_token);
+      if (session.expires_at) sessionStorage.setItem(EXPIRY_KEY, session.expires_at);
+      setToken(session.access_token);
+      setMe(user);
+      setExpiresAt(session.expires_at);
+      setSelectedOrg(null);
+      setPage("overview");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setAuthError("Email or password is incorrect.");
+      } else {
+        setAuthError(error instanceof Error ? error.message : "Could not sign in.");
+      }
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function logout() {
+    const current = token;
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(EXPIRY_KEY);
+    setToken(null);
+    setMe(null);
+    setExpiresAt(null);
+    setSelectedOrg(null);
+    setData(undefined);
+    setAuthError("");
+    setNotice(undefined);
+    if (current) {
+      try {
+        await api.logout(current);
+      } catch {
+        // The local session is already cleared.
+      }
+    }
+  }
+
+  async function mutate<T>(
+    operation: () => Promise<T>,
+    apply: (site: SiteData, value: T) => SiteData,
+    message: string,
+  ) {
+    if (pending.current) return false;
+    pending.current = true;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const value = await operation();
+      setData((site) => site && apply(site, value));
+      setNotice({ message });
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession();
+        return false;
+      }
+      setNotice({
+        error: true,
+        message: error instanceof Error ? error.message : "Could not save your changes.",
+      });
+      return false;
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const navigate = (next: Page) => {
+    setShowMenu(false);
+    location.hash = next;
+  };
+
+  if (booting) {
     return (
-      <div className="loading">
-        <span />
-        <p>Loading site operations…</p>
+      <div className="boot-screen" role="status">
+        <span className="boot-mark">
+          <HardHat size={26} />
+        </span>
+        Loading SiteGuard…
       </div>
     );
+  }
 
-  const navigate = (id: PageId) => {
-    setPage(id);
-    setSidebar(false);
+  if (!token || !me) {
+    return (
+      <div className="login-shell">
+        <section className="login-card">
+          <div className="login-brand">
+            <span className="brand-icon">
+              <HardHat size={26} />
+            </span>
+            <span>
+              <strong>
+                SiteGuard<span>.</span>
+              </strong>
+              <small>SAFETY OPERATIONS</small>
+            </span>
+          </div>
+          <h1>Sign in to your workspace</h1>
+          <p>
+            Monitor PPE compliance, camera health and incident response across your
+            construction sites.
+          </p>
+          <form className="form login-form" onSubmit={submitLogin}>
+            <label>
+              Email
+              <input
+                name="email"
+                type="email"
+                required
+                autoComplete="username"
+                placeholder="admin@example.com"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                name="password"
+                type="password"
+                required
+                autoComplete="current-password"
+                placeholder="Your password"
+              />
+            </label>
+            {authError && (
+              <p className="auth-error" role="alert">
+                {authError}
+              </p>
+            )}
+            <button className="button primary" type="submit" disabled={loginBusy}>
+              {loginBusy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          <p className="login-foot">
+            Accounts are created by an organization administrator under Users &amp;
+            Permissions.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  const alerts =
+    data?.incidents.filter((incident) => incident.status === "Open") ?? [];
+  const offline = data?.cameras.filter((camera) => !camera.enabled).length ?? 0;
+  const alertCount =
+    (data?.settings.emailAlerts ? alerts.length : 0) +
+    (data?.settings.offlineAlerts ? offline : 0);
+
+  const addSite = (name: string, description: string) =>
+    mutate(
+      () =>
+        api.createSite(organizationId!, token, {
+          name,
+          description: description || undefined,
+        }),
+      (site, created) => ({ ...site, sites: [...site.sites, created] }),
+      "Site added.",
+    );
+
+  const addCamera = (
+    siteId: string,
+    name: string,
+    streamRef: string,
+    enabled: boolean,
+  ) =>
+    mutate(
+      () => api.createCamera(organizationId!, siteId, token, { name, stream_ref: streamRef, enabled }),
+      (site, created) => ({
+        ...site,
+        cameras: [
+          ...site.cameras,
+          toCamera(created, site.sites.find((row) => row.id === created.site_id)?.name ?? "Unassigned"),
+        ],
+      }),
+      "Camera added.",
+    );
+
+  const createMember = (email: string, password: string, nextRole: Role) =>
+    mutate(
+      () => api.createMember(organizationId!, token, { email, password, role: nextRole }),
+      (site, member) => ({ ...site, members: [...site.members, member] }),
+      "Account created.",
+    );
+
+  const updateMember = (member: Member, change: { role?: Role; is_active?: boolean }) => {
+    void mutate(
+      () => api.updateMember(organizationId!, token, member.id, change),
+      (site, saved) => ({
+        ...site,
+        members: site.members.map((row) => (row.id === saved.id ? saved : row)),
+      }),
+      "Permissions updated.",
+    );
   };
+
+  const updateIncident = (incident: Incident) => {
+    const next = incident.rawStatus === "open" ? "acknowledged" : "resolved";
+    void mutate(
+      () => api.transitionIncident(organizationId!, token, incident.id, next),
+      (site, saved) => ({
+        ...site,
+        incidents: site.incidents.map((row) =>
+          row.id === saved.id
+            ? {
+                ...row,
+                rawStatus: saved.status,
+                status: titleCase(saved.status) as Incident["status"],
+              }
+            : row,
+        ),
+      }),
+      "Incident updated.",
+    );
+  };
+
+  const checkMedia = (camera: Camera) => {
+    void api
+      .mediaStatus(organizationId!, token, camera.id)
+      .then((status) =>
+        setData(
+          (site) =>
+            site && {
+              ...site,
+              cameras: site.cameras.map((row) =>
+                row.id === camera.id ? { ...row, mediaState: status.state } : row,
+              ),
+            },
+        ),
+      )
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          expireSession();
+        } else {
+          setNotice({ error: true, message: "Could not check the camera media status." });
+        }
+      });
+  };
+
+  const saveSettings = (settings: Settings) => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    setData((site) => site && { ...site, settings });
+    setNotice({ message: "Preferences saved." });
+  };
+
   return (
     <div className="app-shell">
-      {sidebar && (
-        <button
-          className="backdrop"
-          aria-label="Close navigation"
-          onClick={() => setSidebar(false)}
-        />
-      )}
-      <aside className={`sidebar ${sidebar ? "is-open" : ""}`}>
-        <div className="brand">
-          <span className="brand-mark">
-            <Icon name="shield" size={22} />
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
+      <aside id="workspace-nav" className={"sidebar " + (showMenu ? "sidebar-open" : "")}>
+        <div className="brand-row">
+          <a
+            href="#overview"
+            onClick={() => {
+              if (activePage === "overview" && showMenu) setShowMenu(false);
+            }}
+            className="brand"
+          >
+            <span className="brand-icon">
+              <HardHat size={24} />
+            </span>
+            <span>
+              <strong>
+                SiteGuard<span>.</span>
+              </strong>
+              <small>SAFETY OPERATIONS</small>
+            </span>
+          </a>
+          <button
+            ref={menuClose}
+            className="icon-button mobile-close"
+            aria-label="Close navigation"
+            onClick={() => setShowMenu(false)}
+          >
+            <X size={21} />
+          </button>
+        </div>
+        <div className="site-summary">
+          <span className="site-icon">
+            <Activity size={17} />
           </span>
           <span>
-            SafeSite<span> AI</span>
+            <strong>{data?.settings.siteName ?? "Construction site"}</strong>
+            <small>{me.email}</small>
           </span>
         </div>
+        {memberships.length > 1 && (
+          <label className="org-switcher">
+            <span>Organization</span>
+            <select
+              aria-label="Organization"
+              value={organizationId ?? ""}
+              onChange={(event) => setSelectedOrg(event.target.value)}
+            >
+              {memberships.map((item) => (
+                <option key={item.organization_id} value={item.organization_id}>
+                  {item.organization_id}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <nav aria-label="Main navigation">
-          <p className="nav-label">WORKSPACE</p>
-          {pages.slice(0, 5).map((item) => (
-            <NavItem key={item.id} item={item} current={page} onClick={navigate} />
-          ))}
-          <p className="nav-label nav-label-spaced">SYSTEM</p>
-          {pages.slice(5).map((item) => (
-            <NavItem key={item.id} item={item} current={page} onClick={navigate} />
-          ))}
+          <div className="nav-label">WORKSPACE</div>
+          {visibleRoutes.map((key) => {
+            const { icon: Icon, label } = navigation[key];
+            return (
+              <a
+                key={key}
+                href={"#" + key}
+                onClick={() => {
+                  if (activePage === key && showMenu) setShowMenu(false);
+                }}
+                aria-current={activePage === key ? "page" : undefined}
+              >
+                <Icon size={19} />
+                {label}
+              </a>
+            );
+          })}
         </nav>
-        <div className="sidebar-status">
-          <div>
-            <span className="status-dot" />
-            <strong>System operational</strong>
-          </div>
-          <p>All services responding</p>
-          <span>Last checked just now</span>
-        </div>
-        <div className="user-card">
-          <div className="avatar">AR</div>
-          <div>
-            <strong>Alex Rivera</strong>
-            <span>Safety Manager</span>
-          </div>
-          <Icon name="chevron" size={16} />
+        <div className="sidebar-footer">
+          <ShieldCheck size={17} />
+          <span className="sidebar-role">
+            <Badge value={role} />
+          </span>
         </div>
       </aside>
-
-      <main>
+      {showMenu && (
+        <button
+          className="scrim"
+          aria-label="Dismiss navigation"
+          tabIndex={-1}
+          onClick={() => setShowMenu(false)}
+        />
+      )}
+      <div className="workspace" inert={showMenu}>
         <header className="topbar">
-          <button
-            className="icon-btn menu-btn"
-            aria-label="Open navigation"
-            onClick={() => setSidebar(true)}
-          >
-            <Icon name="menu" />
-          </button>
-          <div className="mobile-brand">SafeSite AI</div>
-          <label className="global-search">
-            <Icon name="search" size={18} />
-            <input aria-label="Search" placeholder="Search cameras, incidents…" />
-            <kbd>⌘ K</kbd>
-          </label>
-          <div className="top-actions">
-            <span className="sync-state">
-              <span />
-              Live
-            </span>
-            <button className="icon-btn" aria-label="Notifications">
-              <Icon name="bell" />
-              <b />
+          <div className="breadcrumb">
+            <button
+              ref={menuToggle}
+              className="icon-button menu"
+              onClick={() => setShowMenu(true)}
+              aria-label="Open navigation"
+              aria-expanded={showMenu}
+              aria-controls="workspace-nav"
+            >
+              <Menu size={23} />
             </button>
-            <div className="avatar small">AR</div>
+            <span>Workspace</span>
+            <span className="crumb-divider">/</span>
+            <strong>{navigation[activePage].label}</strong>
+          </div>
+          <div className="header-actions">
+            <button
+              className="icon-button notification-button"
+              aria-label={"Notifications, " + alertCount + " alerts"}
+              onClick={() => setNotifications(true)}
+            >
+              <Bell size={20} />
+              {alertCount > 0 && <i />}
+            </button>
+            <button
+              className="profile-button"
+              onClick={() => navigate("settings")}
+              aria-label="Workspace settings"
+            >
+              <span className="avatar">
+                <SettingsIcon size={17} />
+              </span>
+              <span className="profile-text">{me.email}</span>
+              <ChevronDown size={15} />
+            </button>
+            <button className="icon-button" onClick={() => void logout()} aria-label="Sign out">
+              <LogOut size={19} />
+            </button>
           </div>
         </header>
-        <div className="content">
-          <div className="page-title">
-            <div>
-              <h1>{titles[page][0]}</h1>
-              <p>{titles[page][1]}</p>
-            </div>
-            <PageAction page={page} />
-          </div>
-          {page === "overview" && <Overview data={snapshot} goTo={navigate} />}
-          {page === "live" && <LiveMonitoring cameras={snapshot.cameras} />}
-          {page === "cameras" && <CameraManagement cameras={snapshot.cameras} />}
-          {page === "incidents" && <Incidents incidents={snapshot.incidents} />}
-          {page === "reports" && <Reports data={snapshot} />}
-          {page === "models" && <Models models={models} />}
-          {page === "settings" && <Settings />}
-        </div>
-      </main>
-    </div>
-  );
-}
-
-function NavItem({
-  item,
-  current,
-  onClick,
-}: {
-  item: (typeof pages)[number];
-  current: PageId;
-  onClick: (id: PageId) => void;
-}) {
-  return (
-    <button
-      onClick={() => onClick(item.id)}
-      className={`nav-item ${current === item.id ? "active" : ""}`}
-    >
-      <Icon name={item.icon} />
-      <span>{item.label}</span>
-      {item.id === "incidents" && <em>12</em>}
-    </button>
-  );
-}
-
-function PageAction({ page }: { page: PageId }) {
-  if (page === "live") return <Button icon="overview">Grid layout</Button>;
-  if (page === "cameras") return <Button icon="plus">Add camera</Button>;
-  if (page === "incidents") return <Button icon="download">Export incidents</Button>;
-  if (page === "reports") return <Button icon="download">Export report</Button>;
-  if (page === "models") return <Button icon="plus">New training run</Button>;
-  if (page === "settings") return <Button>Save changes</Button>;
-  return (
-    <div className="date-control">
-      <Icon name="clock" size={17} />
-      <span>May 26 – Jun 1, 2025</span>
-    </div>
-  );
-}
-
-function Overview({ data, goTo }: { data: DashboardSnapshot; goTo: (page: PageId) => void }) {
-  return (
-    <div className="stack">
-      <div className="metrics-grid">
-        {data.metrics.map((metric) => (
-          <Card key={metric.label} className="metric-card">
-            <div className={`metric-icon tone-${metric.tone}`}>
-              <Icon name={metric.icon} />
-            </div>
-            <div className="metric-copy">
-              <p>{metric.label}</p>
-              <strong>{metric.value}</strong>
-              <span className={`change ${metric.direction}`}>
-                <Icon
-                  name={
-                    metric.direction === "up"
-                      ? "report"
-                      : metric.direction === "down"
-                        ? "alert"
-                        : "clock"
-                  }
-                  size={13}
-                />
-                {metric.change}
-              </span>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <div className="overview-grid">
-        <Card className="compliance-card">
-          <SectionHeader
-            title="PPE compliance trend"
-            subtitle="Daily compliance rate across all monitored zones"
-            action={
-              <select aria-label="Compliance period">
-                <option>Last 7 days</option>
-                <option>Last 30 days</option>
-              </select>
-            }
-          />
-          <LineChart values={data.weeklyCompliance} />
-        </Card>
-        <Card>
-          <SectionHeader title="Compliance by PPE" subtitle="Current week" />
-          <div className="compliance-list">
-            {data.siteCompliance.map((item) => (
-              <div key={item.label}>
-                <div>
-                  <span>{item.label}</span>
-                  <strong>{item.value}%</strong>
-                </div>
-                <Progress value={item.value} color={item.color} />
-              </div>
-            ))}
-          </div>
-          <div className="compliance-note">
-            <Icon name="shield" size={18} />
-            <span>
-              <strong>94.8% overall compliance</strong> across 1,284 detections
-            </span>
-          </div>
-        </Card>
-      </div>
-
-      <Card>
-        <SectionHeader
-          title="Recent incidents"
-          subtitle="Latest PPE violations requiring attention"
-          action={
-            <Button variant="ghost" onClick={() => goTo("incidents")}>
-              View all <Icon name="chevron" size={15} />
-            </Button>
-          }
-        />
-        <IncidentTable incidents={data.incidents.slice(0, 5)} />
-      </Card>
-    </div>
-  );
-}
-
-function LineChart({ values }: { values: number[] }) {
-  const pts = values
-    .map((v, i) => `${i * (100 / (values.length - 1))},${100 - ((v - 80) / 20) * 85}`)
-    .join(" ");
-  return (
-    <div className="line-chart">
-      <div className="y-labels">
-        <span>100%</span>
-        <span>90%</span>
-        <span>80%</span>
-        <span>70%</span>
-      </div>
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        aria-label="Compliance rose from 88 to 95 percent over seven days"
-      >
-        <defs>
-          <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#246bfd" stopOpacity=".24" />
-            <stop offset="1" stopColor="#246bfd" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={`M0,100 L${pts} L100,100 Z`} fill="url(#area)" />
-        <polyline
-          points={pts}
-          fill="none"
-          stroke="#246bfd"
-          strokeWidth="2.4"
-          vectorEffect="non-scaling-stroke"
-        />
-        {values.map((v, i) => (
-          <circle
-            key={i}
-            cx={i * (100 / 6)}
-            cy={100 - ((v - 80) / 20) * 85}
-            r="1.8"
-            fill="white"
-            stroke="#246bfd"
-            strokeWidth="1.2"
-          />
-        ))}
-      </svg>
-      <div className="x-labels">
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((x) => (
-          <span key={x}>{x}</span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function IncidentTable({ incidents }: { incidents: Incident[] }) {
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Incident</th>
-            <th>Location</th>
-            <th>Detected</th>
-            <th>Confidence</th>
-            <th>Severity</th>
-            <th>Status</th>
-            <th>
-              <span className="sr-only">Action</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {incidents.map((item) => (
-            <tr key={item.id}>
-              <td>
-                <div className="incident-name">
-                  <span className={`incident-symbol ${item.severity}`}>
-                    <Icon name="incident" size={16} />
-                  </span>
-                  <div>
-                    <strong>{item.type}</strong>
-                    <small>{item.id}</small>
-                  </div>
-                </div>
-              </td>
-              <td>
-                <strong className="body-strong">{item.zone}</strong>
-                <small>{item.camera}</small>
-              </td>
-              <td>{item.occurredAt}</td>
-              <td>
-                <div className="confidence">
-                  <Progress value={item.confidence} />
-                  <span>{item.confidence}%</span>
-                </div>
-              </td>
-              <td>
-                <StatusPill tone={item.severity}>{item.severity}</StatusPill>
-              </td>
-              <td>
-                <StatusPill
-                  tone={
-                    item.status === "Resolved"
-                      ? "success"
-                      : item.status === "Reviewing"
-                        ? "warning"
-                        : "blue"
-                  }
-                >
-                  {item.status}
-                </StatusPill>
-              </td>
-              <td>
-                <button className="row-action" aria-label={`Open ${item.id}`}>
-                  <Icon name="chevron" size={16} />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function LiveMonitoring({ cameras }: { cameras: Camera[] }) {
-  const [selected, setSelected] = useState(cameras[0].id);
-  const [zone, setZone] = useState("All zones");
-  const visible = cameras.filter((c) => zone === "All zones" || c.zone === zone);
-  return (
-    <div className="stack">
-      <div className="toolbar">
-        <div className="segmented">
-          <button className="active">
-            All cameras <span>20</span>
-          </button>
-          <button>
-            Online <span>18</span>
-          </button>
-          <button>
-            Attention <span>2</span>
-          </button>
-        </div>
-        <select value={zone} onChange={(e) => setZone(e.target.value)} aria-label="Filter by zone">
-          <option>All zones</option>
-          {[...new Set(cameras.map((c) => c.zone))].map((z) => (
-            <option key={z}>{z}</option>
-          ))}
-        </select>
-      </div>
-      <div className="camera-grid">
-        {visible.map((camera) => (
-          <button
-            key={camera.id}
-            onClick={() => setSelected(camera.id)}
-            className={`camera-feed ${selected === camera.id ? "selected" : ""}`}
-          >
-            <img src={camera.image} alt={`Construction site view from ${camera.name}`} />
-            <span className="feed-overlay" />
-            <div className="feed-top">
-              <StatusPill tone={camera.status === "online" ? "success" : "warning"}>
-                <span className="live-dot" />
-                {camera.status === "online" ? "LIVE" : camera.status.toUpperCase()}
-              </StatusPill>
-              <span className="ai-chip">
-                <Icon name="model" size={13} />
-                AI detection
-              </span>
-            </div>
-            {camera.status === "online" && (
-              <>
-                <span className="detection-box box-one">
-                  <b>Person</b>
-                  <em>98%</em>
+        <main id="main-content" tabIndex={-1}>
+          <div className="page-head">
+            <h1 ref={heading} tabIndex={-1}>
+              {navigation[activePage].title}
+            </h1>
+            <div className="page-head-actions">
+              {data && (
+                <span className="date-chip">
+                  <CalendarDays size={17} /> {dateLabel(data.observedAt, data.settings.timezone)},{" "}
+                  {new Intl.DateTimeFormat("en", {
+                    year: "numeric",
+                    timeZone: data.settings.timezone,
+                  }).format(new Date(data.observedAt))}
                 </span>
-                <span className="detection-box box-two">
-                  <b>Hard hat</b>
-                  <em>96%</em>
-                </span>
-              </>
-            )}
-            <div className="feed-bottom">
-              <div>
-                <strong>{camera.name}</strong>
-                <span>
-                  {camera.id} · {camera.zone}
-                </span>
-              </div>
-              <span>{camera.fps || "—"} FPS</span>
-            </div>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function CameraManagement({ cameras }: { cameras: Camera[] }) {
-  const [query, setQuery] = useState("");
-  const filtered = cameras.filter((c) =>
-    `${c.name} ${c.id} ${c.zone}`.toLowerCase().includes(query.toLowerCase()),
-  );
-  return (
-    <Card>
-      <div className="table-toolbar">
-        <label className="inline-search">
-          <Icon name="search" size={17} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search cameras"
-            placeholder="Search cameras…"
-          />
-        </label>
-        <div>
-          <Button variant="secondary" icon="filter">
-            Filter
-          </Button>
-          <span className="result-count">{filtered.length} cameras</span>
-        </div>
-      </div>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Camera</th>
-              <th>Location</th>
-              <th>Status</th>
-              <th>Stream</th>
-              <th>Detections today</th>
-              <th>Last seen</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((c) => (
-              <tr key={c.id}>
-                <td>
-                  <div className="camera-cell">
-                    <img src={c.image} alt="" />
-                    <div>
-                      <strong>{c.name}</strong>
-                      <small>{c.id}</small>
-                    </div>
-                  </div>
-                </td>
-                <td>{c.zone}</td>
-                <td>
-                  <StatusPill
-                    tone={
-                      c.status === "online"
-                        ? "success"
-                        : c.status === "offline"
-                          ? "critical"
-                          : "warning"
-                    }
-                  >
-                    <span className="live-dot" />
-                    {c.status}
-                  </StatusPill>
-                </td>
-                <td>
-                  <strong className="body-strong">{c.resolution}</strong>
-                  <small>{c.fps ? `${c.fps} FPS · H.264` : "Stream unavailable"}</small>
-                </td>
-                <td>
-                  <strong className="body-strong">{c.detections}</strong>
-                </td>
-                <td>{c.lastSeen}</td>
-                <td>
-                  <button className="more-btn" aria-label={`Options for ${c.name}`}>
-                    •••
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
-function Incidents({ incidents: initial }: { incidents: Incident[] }) {
-  const [filter, setFilter] = useState("All");
-  const [incidents, setIncidents] = useState(initial);
-  const visible = filter === "All" ? incidents : incidents.filter((i) => i.status === filter);
-  const resolveFirst = () =>
-    setIncidents((items) => items.map((i, idx) => (idx === 0 ? { ...i, status: "Resolved" } : i)));
-  return (
-    <div className="stack">
-      <div className="incident-summary">
-        <Card>
-          <span>OPEN</span>
-          <strong>{incidents.filter((i) => i.status === "Open").length}</strong>
-          <small>Requires triage</small>
-        </Card>
-        <Card>
-          <span>IN REVIEW</span>
-          <strong>{incidents.filter((i) => i.status === "Reviewing").length}</strong>
-          <small>Assigned to team</small>
-        </Card>
-        <Card>
-          <span>RESOLVED THIS WEEK</span>
-          <strong>47</strong>
-          <small className="positive">↑ 12% from last week</small>
-        </Card>
-        <Card>
-          <span>AVG. RESPONSE TIME</span>
-          <strong>4m 12s</strong>
-          <small className="positive">↓ 38 sec improvement</small>
-        </Card>
-      </div>
-      <Card>
-        <div className="table-toolbar">
-          <div className="segmented compact">
-            {["All", "Open", "Reviewing", "Resolved"].map((x) => (
-              <button key={x} className={filter === x ? "active" : ""} onClick={() => setFilter(x)}>
-                {x}
-              </button>
-            ))}
-          </div>
-          <Button variant="secondary" icon="filter">
-            More filters
-          </Button>
-        </div>
-        <IncidentTable incidents={visible} />
-        <div className="table-footer">
-          <span>
-            Showing {visible.length} of {incidents.length} incidents
-          </span>
-          <Button variant="secondary" onClick={resolveFirst}>
-            Resolve top incident
-          </Button>
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-function Reports({ data }: { data: DashboardSnapshot }) {
-  const [range, setRange] = useState("Last 30 days");
-  const bars = [24, 31, 28, 42, 35, 52, 39, 44, 31, 27, 34, 22];
-  return (
-    <div className="stack">
-      <div className="report-controls">
-        <select value={range} onChange={(e) => setRange(e.target.value)}>
-          <option>Last 7 days</option>
-          <option>Last 30 days</option>
-          <option>Last quarter</option>
-        </select>
-        <select>
-          <option>All site zones</option>
-        </select>
-        <select>
-          <option>All PPE types</option>
-        </select>
-      </div>
-      <div className="metrics-grid report-metrics">
-        <Card>
-          <p>Total incidents</p>
-          <strong>389</strong>
-          <span className="positive">↓ 8.3% vs previous period</span>
-        </Card>
-        <Card>
-          <p>Compliance rate</p>
-          <strong>94.8%</strong>
-          <span className="positive">↑ 2.4% vs previous period</span>
-        </Card>
-        <Card>
-          <p>Critical violations</p>
-          <strong>24</strong>
-          <span className="negative">↑ 3 requiring attention</span>
-        </Card>
-        <Card>
-          <p>Resolution rate</p>
-          <strong>92.1%</strong>
-          <span className="positive">↑ 4.7% vs previous period</span>
-        </Card>
-      </div>
-      <div className="overview-grid">
-        <Card>
-          <SectionHeader title="Incident volume" subtitle={`Violation events · ${range}`} />
-          <div className="bar-chart">
-            {bars.map((v, i) => (
-              <div key={i}>
-                <span style={{ height: `${v * 2.1}px` }} />
-                <small>{i % 2 === 0 ? `${i + 1}` : ""}</small>
-              </div>
-            ))}
-          </div>
-        </Card>
-        <Card>
-          <SectionHeader title="Incidents by category" subtitle="Share of total violations" />
-          <div className="donut-layout">
-            <div className="donut">
-              <span>
-                <strong>389</strong>Total
-              </span>
-            </div>
-            <div className="legend">
-              {data.siteCompliance.map((x, i) => (
-                <div key={x.label}>
-                  <span style={{ background: x.color }} />
-                  <p>
-                    {x.label}
-                    <small>{[41, 29, 18, 12][i]}%</small>
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Card>
-      </div>
-      <Card>
-        <SectionHeader title="Site performance" subtitle="Compliance benchmark by monitored zone" />
-        <div className="site-performance">
-          {[
-            ["Entry Zone", 98],
-            ["Foundation East", 95],
-            ["North Scaffolding", 91],
-            ["Tower Crane Base", 87],
-          ].map(([name, value]) => (
-            <div key={name}>
-              <div>
-                <strong>{name}</strong>
-                <span>{value}%</span>
-              </div>
-              <Progress
-                value={Number(value)}
-                color={Number(value) > 93 ? "#16a34a" : Number(value) > 89 ? "#246bfd" : "#f59e0b"}
-              />
-            </div>
-          ))}
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-function Models({ models }: { models: ModelVersion[] }) {
-  return (
-    <div className="stack">
-      <Card className="deployed-model">
-        <div className="model-icon">
-          <Icon name="model" size={28} />
-        </div>
-        <div className="model-main">
-          <span className="eyebrow">CURRENTLY DEPLOYED</span>
-          <h2>
-            PPE-Detect v3.4.2 <StatusPill tone="success">Healthy</StatusPill>
-          </h2>
-          <p>Deployed to 18 camera streams · Updated 14 days ago</p>
-        </div>
-        <div className="model-stats">
-          <div>
-            <span>Precision</span>
-            <strong>96.8%</strong>
-          </div>
-          <div>
-            <span>Recall</span>
-            <strong>94.2%</strong>
-          </div>
-          <div>
-            <span>mAP@.50</span>
-            <strong>95.4%</strong>
-          </div>
-        </div>
-        <Button variant="secondary">Deployment settings</Button>
-      </Card>
-      <div className="overview-grid model-grid">
-        <Card>
-          <SectionHeader title="Model performance" subtitle="Precision by detected class" />
-          <div className="compliance-list">
-            {[
-              ["Hard hat", 98.2],
-              ["Safety vest", 96.7],
-              ["Person", 95.4],
-              ["Safety glasses", 91.8],
-              ["Gloves", 88.6],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <div>
-                  <span>{label}</span>
-                  <strong>{value}%</strong>
-                </div>
-                <Progress
-                  value={Number(value)}
-                  color={Number(value) > 95 ? "#16a34a" : "#246bfd"}
-                />
-              </div>
-            ))}
-          </div>
-        </Card>
-        <Card>
-          <SectionHeader title="Inference health" subtitle="Last 24 hours" />
-          <div className="health-score">
-            <div className="health-ring">
-              <span>
-                <strong>99.7%</strong>Uptime
-              </span>
-            </div>
-            <div>
-              <p>
-                <span>Median latency</span>
-                <strong>42 ms</strong>
-              </p>
-              <p>
-                <span>Frames processed</span>
-                <strong>2.8M</strong>
-              </p>
-              <p>
-                <span>Errors</span>
-                <strong>0.03%</strong>
-              </p>
-            </div>
-          </div>
-        </Card>
-      </div>
-      <Card>
-        <SectionHeader
-          title="Model versions"
-          subtitle="Train, compare, and deploy detection models"
-        />
-        <div className="version-list">
-          {models.map((m) => (
-            <div key={m.version} className="version-row">
-              <span className={`version-status ${m.status.toLowerCase()}`}>
-                <Icon
-                  name={
-                    m.status === "Deployed" ? "check" : m.status === "Training" ? "clock" : "model"
-                  }
-                />
-              </span>
-              <div className="version-name">
-                <strong>{m.version}</strong>
-                <span>
-                  {m.dataset} · Created {m.createdAt}
-                </span>
-              </div>
-              <StatusPill
-                tone={
-                  m.status === "Deployed" ? "success" : m.status === "Training" ? "warning" : "blue"
-                }
-              >
-                {m.status}
-              </StatusPill>
-              {m.status !== "Training" ? (
-                <div className="version-metrics">
-                  <span>
-                    P <b>{m.precision}%</b>
-                  </span>
-                  <span>
-                    R <b>{m.recall}%</b>
-                  </span>
-                  <span>
-                    mAP <b>{m.map}%</b>
-                  </span>
-                </div>
-              ) : (
-                <div className="training-progress">
-                  <Progress value={68} />
-                  <span>68% · 42 min remaining</span>
-                </div>
               )}
-              <Button variant="secondary">
-                {m.status === "Ready" ? "Deploy" : "View details"}
-              </Button>
+              <button
+                className="button"
+                onClick={() => retry((value) => value + 1)}
+                disabled={busy}
+              >
+                Refresh data
+              </button>
             </div>
-          ))}
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-function Settings() {
-  const [email, setEmail] = useState(true);
-  const [critical, setCritical] = useState(true);
-  const [weekly, setWeekly] = useState(false);
-  const [retention, setRetention] = useState("90 days");
-  const tabs = ["General", "Notifications", "Detection", "Data & privacy", "Integrations"];
-  const [tab, setTab] = useState("General");
-  return (
-    <div className="settings-layout">
-      <Card className="settings-tabs">
-        {tabs.map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={tab === t ? "active" : ""}>
-            {t}
-            <Icon name="chevron" size={15} />
-          </button>
-        ))}
-      </Card>
-      <div className="settings-content">
-        <Card>
-          <SectionHeader
-            title={tab}
-            subtitle={
-              tab === "General"
-                ? "Manage your site identity and regional preferences."
-                : `Configure ${tab.toLowerCase()} preferences for this workspace.`
-            }
-          />
-          <div className="form-grid">
-            <label>
-              <span>Workspace name</span>
-              <input defaultValue="Northstar Construction — Phase II" />
-            </label>
-            <label>
-              <span>Site code</span>
-              <input defaultValue="NSC-P2-SEA" disabled />
-            </label>
-            <label>
-              <span>Timezone</span>
-              <select defaultValue="pst">
-                <option value="pst">Pacific Time (UTC−08:00)</option>
-                <option>Eastern Time</option>
-              </select>
-            </label>
-            <label>
-              <span>Default language</span>
-              <select>
-                <option>English (US)</option>
-                <option>Spanish</option>
-              </select>
-            </label>
           </div>
-        </Card>
-        <Card>
-          <SectionHeader
-            title="Alert preferences"
-            subtitle="Choose which events notify your safety team."
-          />
-          <div className="setting-rows">
-            <SettingRow
-              title="Critical PPE violations"
-              description="Immediately alert when a critical violation is detected."
-              checked={critical}
-              onChange={setCritical}
-            />
-            <SettingRow
-              title="Email notifications"
-              description="Send incident alerts to assigned safety managers."
-              checked={email}
-              onChange={setEmail}
-            />
-            <SettingRow
-              title="Weekly compliance digest"
-              description="Receive a summary every Monday at 8:00 AM."
-              checked={weekly}
-              onChange={setWeekly}
-            />
-          </div>
-        </Card>
-        <Card>
-          <SectionHeader
-            title="Data retention"
-            subtitle="Control how long incident media and metadata are stored."
-          />
-          <div className="retention-row">
-            <div>
-              <strong>Incident footage retention</strong>
-              <p>Footage is automatically deleted after this period.</p>
+          {loadError && (
+            <div className="panel load-state" role="alert">
+              <p>{loadError}</p>
+              <button className="button" onClick={() => retry((value) => value + 1)}>
+                Retry connection
+              </button>
             </div>
-            <select value={retention} onChange={(e) => setRetention(e.target.value)}>
-              <option>30 days</option>
-              <option>90 days</option>
-              <option>180 days</option>
-            </select>
+          )}
+          {!data && !loadError && (
+            <div className="panel load-state" role="status">
+              Loading site data…
+            </div>
+          )}
+          {notice && (
+            <div
+              className={"notice " + (notice.error ? "error" : "")}
+              role={notice.error ? "alert" : "status"}
+            >
+              {notice.message}
+              <button
+                className="icon-button"
+                aria-label="Dismiss message"
+                onClick={() => setNotice(undefined)}
+              >
+                <X size={17} />
+              </button>
+            </div>
+          )}
+          {data && (
+            <>
+              {activePage === "overview" && (
+                <Overview
+                  data={data}
+                  navigate={navigate}
+                  onOpen={setPreview}
+                  period={period}
+                  setPeriod={setPeriod}
+                />
+              )}
+              {activePage === "live" && (
+                <LivePage cameras={data.cameras} onOpen={setPreview} onCheck={checkMedia} />
+              )}
+              {activePage === "cameras" && (
+                <SitesPage
+                  data={data}
+                  isAdmin={isAdmin}
+                  busy={busy}
+                  onAddSite={addSite}
+                  onAddCamera={addCamera}
+                  onAssignModel={isAdmin ? setModelCamera : undefined}
+                />
+              )}
+              {activePage === "incidents" && (
+                <IncidentsPage
+                  data={data}
+                  update={updateIncident}
+                  busy={busy}
+                  canOperate={canOperate}
+                />
+              )}
+              {activePage === "reports" && (
+                <ReportsPage data={data} period={period} setPeriod={setPeriod} />
+              )}
+              {activePage === "models" && isAdmin && <ModelsPage data={data} />}
+              {activePage === "users" && isAdmin && (
+                <UsersPage
+                  members={data.members}
+                  currentUserId={me.id}
+                  busy={busy}
+                  onCreate={createMember}
+                  onUpdate={updateMember}
+                />
+              )}
+              {activePage === "settings" && (
+                <SettingsPage
+                  settings={data.settings}
+                  save={saveSettings}
+                  busy={busy}
+                  accountEmail={me.email}
+                  role={role}
+                  organizationId={organizationId ?? "—"}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+      {preview && (
+        <Dialog title={preview.name} close={() => setPreview(undefined)}>
+          <div className="preview-dialog">
+            <CameraFeed camera={preview} />
           </div>
-        </Card>
-      </div>
+        </Dialog>
+      )}
+      {modelCamera && organizationId && (
+        <ModelAssignmentDialog
+          camera={modelCamera}
+          organizationId={organizationId}
+          token={token}
+          models={data?.models ?? []}
+          close={() => setModelCamera(undefined)}
+          onSaved={() => setNotice({ message: "Model assignment saved." })}
+        />
+      )}
+      {notifications && (
+        <Dialog title="Notifications" close={() => setNotifications(false)}>
+          <div className="notification-list">
+            {!alertCount && <p>No active notifications.</p>}
+            {data?.settings.emailAlerts &&
+              alerts.map((alert) => (
+                <p key={alert.id}>
+                  <CircleAlert size={18} />{" "}
+                  <span>
+                    <strong>{alert.violation}</strong>
+                    <small>
+                      {alert.id} · {alert.severity} severity
+                    </small>
+                  </span>
+                </p>
+              ))}
+            {data?.settings.offlineAlerts &&
+              data.cameras
+                .filter((camera) => !camera.enabled)
+                .map((camera) => (
+                  <p key={camera.id}>
+                    <CameraIcon size={18} />{" "}
+                    <span>
+                      <strong>{camera.name} is disabled</strong>
+                      <small>{camera.id}</small>
+                    </span>
+                  </p>
+                ))}
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
-
-function SettingRow({
-  title,
-  description,
-  checked,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="setting-row">
-      <div>
-        <strong>{title}</strong>
-        <p>{description}</p>
-      </div>
-      <Toggle checked={checked} onChange={onChange} label={title} />
-    </div>
-  );
-}
-
-export default App;

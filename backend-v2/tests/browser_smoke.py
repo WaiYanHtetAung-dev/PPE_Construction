@@ -11,9 +11,16 @@ from threading import Thread
 
 import pytest
 import uvicorn
+from argon2 import PasswordHasher
 from playwright.sync_api import expect, sync_playwright
 
-from app.db.models import Camera, Incident, Organization, OrganizationMembership, Site
+from app.db.models import (
+    Camera,
+    Incident,
+    OrganizationMembership,
+    Site,
+    User,
+)
 from app.db.session import SessionLocal
 from app.main import app
 
@@ -39,7 +46,9 @@ def smoke_origin(admin_account, tmp_path):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         api_port = listener.getsockname()[1]
-        api = uvicorn.Server(uvicorn.Config(app, workers=1, proxy_headers=False, log_level='warning'))
+        api = uvicorn.Server(uvicorn.Config(
+            app, workers=1, proxy_headers=False, log_level='warning',
+        ))
         thread = Thread(target=api.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
         try:
@@ -73,6 +82,14 @@ def smoke_origin(admin_account, tmp_path):
             thread.join(timeout=5)
 
 
+def sign_in(page, origin, email, password):
+    page.goto(origin)
+    page.get_by_label('Email').fill(email)
+    page.get_by_label('Password').fill(password)
+    page.get_by_role('button', name='Sign in').click()
+    expect(page.get_by_role('heading', name='Safety overview')).to_be_visible()
+
+
 def test_same_origin_session_and_data(smoke_origin, admin_account):
     prefix = f"/api/v1/organizations/{admin_account['org_id']}"
     responses = {}
@@ -84,15 +101,15 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
         ))
         page.on('response', lambda response: responses.update({response.url: response.status}))
         assert page.goto(smoke_origin).ok
-        sign_in = page.get_by_role('heading', name='PPE V2 Sign In')
-        expect(sign_in).to_be_visible()
+        sign_in_heading = page.get_by_role('heading', name='Sign in to your workspace')
+        expect(sign_in_heading).to_be_visible()
         assert page.request.get(f'{smoke_origin}{ME}').status == 401
         assert page.request.get(f'{smoke_origin}{prefix}/sites').status == 401
 
         page.get_by_label('Email').fill(admin_account['email'])
         page.get_by_label('Password').fill('incorrect-smoke-password')
         page.get_by_role('button', name='Sign in').click()
-        expect(page.get_by_role('alert')).to_have_text('Invalid email or password')
+        expect(page.get_by_role('alert')).to_have_text('Email or password is incorrect.')
         assert responses[f'{smoke_origin}/api/v1/auth/login'] == 401
 
         page.get_by_label('Password').fill(admin_account['password'])
@@ -101,63 +118,64 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
         assert login.value.status == 200
         token = login.value.json()['access_token']
 
-        expect(page.get_by_role('cell', name='Smoke Test Site').first).to_be_visible()
+        expect(sign_in_heading).to_have_count(0)
+        expect(page.get_by_text('Smoke Test Site', exact=True).first).to_be_visible()
         expect(page.get_by_text('Smoke Test Camera', exact=True).first).to_be_visible()
-        expect(page.get_by_text('smoke-violation', exact=True)).to_be_visible()
+        expect(page.get_by_text('smoke-violation', exact=True).first).to_be_visible()
         assert responses[f'{smoke_origin}{ME}'] == 200
         assert responses[f'{smoke_origin}{prefix}/sites'] == 200
         assert responses[f'{smoke_origin}{prefix}/incidents?limit=100&offset=0'] == 200
         assert any(url.startswith(f'{smoke_origin}{prefix}/sites/') and url.endswith('/cameras')
                    and status == 200 for url, status in responses.items())
 
+        page.get_by_role('link', name='PPE Incidents').click()
+        expect(page.get_by_role('heading', name='PPE incidents')).to_be_visible()
         row = page.get_by_role('row').filter(has_text='smoke-violation')
         incident_status = f'{smoke_origin}{prefix}/incidents/*/status'
         page.route(incident_status, lambda route: route.fulfill(status=503))
         row.get_by_role('button', name='Acknowledge').click()
-        expect(page.get_by_role('alert')).to_have_text(
-            'Incident update could not be confirmed. Refresh data before trying again.'
-        )
-        expect(row.get_by_text('open', exact=True)).to_be_visible()
+        expect(page.get_by_role('alert')).to_have_text('HTTP 503')
+        expect(row.get_by_text('Open', exact=True)).to_be_visible()
         page.unroute(incident_status)
         with page.expect_response(incident_status) as updated:
             row.get_by_role('button', name='Acknowledge').click()
         assert updated.value.status == 200
-        expect(row.get_by_text('acknowledged', exact=True)).to_be_visible()
+        expect(row.get_by_text('Acknowledged', exact=True)).to_be_visible()
 
-        status = f'{smoke_origin}{prefix}/cameras/*/model'
+        page.get_by_role('link', name='Sites & Cameras').click()
+        expect(page.get_by_role('heading', name='Sites and cameras')).to_be_visible()
         model_row = page.locator('#cameras').get_by_role('row').filter(has_text='Smoke Test Camera')
+        assignment_status = f'{smoke_origin}{prefix}/cameras/*/model'
         assert not any(url.endswith('/model') for url in responses)
-        page.route(status, lambda route: route.fulfill(status=503))
+        page.route(assignment_status, lambda route: route.fulfill(status=503))
         model_row.get_by_role('button', name='View model assignment').click()
-        expect(model_row.get_by_role('alert')).to_have_text('Could not load the model assignment.')
-        page.unroute(status)
-        with page.expect_response(status) as assignment:
-            model_row.get_by_role('button', name='Refresh model assignment').click()
+        dialog = page.get_by_role('dialog')
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role('alert')).to_have_text('Could not load the model assignment.')
+        page.unroute(assignment_status)
+        with page.expect_response(assignment_status) as assignment:
+            dialog.get_by_role('button', name='Refresh model assignment').click()
         assert assignment.value.status == 200
-        expect(model_row.get_by_text('No model assigned', exact=True)).to_be_visible()
-        expect(model_row.get_by_text('Assignment revision 0', exact=True)).to_be_visible()
-        candidate = '8b351059-d530-49d9-8b85-8bac94f01c07'
-        catalogue = f'{smoke_origin}{prefix}/models?limit=50&offset=0'
-        page.route(catalogue, lambda route: route.fulfill(json={
-            'items': [{'id': candidate, 'model_key': 'synthetic', 'version': '2'}],
-            'total': 1, 'limit': 50, 'offset': 0,
-        }))
-        model_row.get_by_role('button', name='Change model', exact=True).click()
-        model_row.get_by_label('Eligible model version').select_option(candidate)
-        page.route(status, lambda route: route.fulfill(status=409))
-        with page.expect_response(status) as conflict:
-            model_row.get_by_role('button', name='Save model assignment').click()
-        assert conflict.value.request.post_data_json == {'model_version_id': candidate, 'expected_revision': 0}
-        expect(model_row.get_by_role('alert')).to_have_text(
+        expect(dialog).to_contain_text('No model assigned')
+        expect(dialog).to_contain_text('revision 0')
+        page.route(assignment_status, lambda route: route.fulfill(status=409))
+        with page.expect_response(assignment_status) as conflict:
+            dialog.get_by_role('button', name='Save model assignment').click()
+        assert conflict.value.request.post_data_json == {
+            'model_version_id': None, 'expected_revision': 0,
+        }
+        expect(dialog.get_by_role('alert')).to_have_text(
             'The assignment changed. Refresh the current assignment before trying again.')
-        page.unroute(status)
-        model_row.get_by_role('button', name='Refresh model assignment').click()
-        expect(model_row.get_by_text('No model assigned', exact=True)).to_be_visible()
+        page.unroute(assignment_status)
+        dialog.get_by_role('button', name='Refresh model assignment').click()
+        expect(dialog).to_contain_text('No model assigned')
+        dialog.get_by_role('button', name='Close dialog').click()
+        expect(dialog).to_have_count(0)
 
         sites_url = f'{smoke_origin}{prefix}/sites'
-        page.route(sites_url, lambda route: route.fulfill(status=503, json={'detail': 'Unavailable'}))
+        page.route(sites_url, lambda route: route.fulfill(status=503))
         page.get_by_role('button', name='Refresh data').click()
-        expect(page.get_by_role('alert')).to_have_text('Data request failed: HTTP 503')
+        expect(page.get_by_role('alert')).to_contain_text('HTTP 503')
         page.unroute(sites_url)
         with page.expect_response(sites_url) as refreshed:
             page.get_by_role('button', name='Refresh data').click()
@@ -168,50 +186,66 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
         with page.expect_response(f'{smoke_origin}/api/v1/auth/logout') as logout:
             page.get_by_role('button', name='Sign out').click()
         assert logout.value.status == 204
-        expect(sign_in).to_be_visible()
+        expect(sign_in_heading).to_be_visible()
         assert page.request.get(f'{smoke_origin}{ME}', headers={
             'Authorization': f'Bearer {token}',
         }).status == 401
 
 
-def test_switch_organization_and_handle_unauthorized(smoke_origin, admin_account):
+def test_admin_creates_account_and_manages_permissions(smoke_origin, admin_account):
+    email = 'new-operator@ppe.example'
+    with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
+        page = browser.new_page()
+        sign_in(page, smoke_origin, admin_account['email'], admin_account['password'])
+        page.get_by_role('link', name='Users & Permissions').click()
+        expect(page.get_by_role('heading', name='Users and permissions')).to_be_visible()
+        accounts = page.get_by_role('region', name='Organization accounts')
+        expect(accounts.get_by_text(admin_account['email'], exact=True)).to_be_visible()
+
+        page.get_by_role('button', name='Add account').click()
+        dialog = page.get_by_role('dialog')
+        dialog.get_by_label('Email').fill(email)
+        dialog.get_by_role('button', name='Generate strong password').click()
+        assert len(dialog.get_by_label('Initial password').input_value()) == 20
+        dialog.get_by_label('Role').select_option('operator')
+        dialog.get_by_role('button', name='Create account').click()
+        expect(page.get_by_text('Account created.', exact=True)).to_be_visible()
+        expect(accounts.get_by_text(email, exact=True)).to_be_visible()
+
+        page.get_by_label(f'Role for {email}').select_option('viewer')
+        expect(page.get_by_text('Permissions updated.', exact=True)).to_be_visible()
+        row = page.get_by_role('row').filter(has_text=email)
+        row.get_by_role('button', name='Disable').click()
+        expect(page.get_by_text('Permissions updated.', exact=True)).to_be_visible()
+        expect(row.get_by_text('Disabled', exact=True)).to_be_visible()
+
+
+def test_viewer_has_read_only_navigation(smoke_origin, admin_account):
     with SessionLocal.begin() as db:
-        other = Organization(name='Other Smoke Organization')
-        db.add(other)
+        viewer = User(
+            email='viewer@ppe.example',
+            password_hash=PasswordHasher().hash('viewer-smoke-password'),
+        )
+        db.add(viewer)
         db.flush()
-        other_id = other.id
-        db.add(OrganizationMembership(user_id=admin_account['user_id'],
-                                      organization_id=other_id, role='viewer'))
+        db.add(OrganizationMembership(
+            user_id=viewer.id, organization_id=admin_account['org_id'], role='viewer',
+        ))
 
     with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
         page = browser.new_page()
-        page.goto(smoke_origin)
-        page.get_by_label('Email').fill(admin_account['email'])
-        page.get_by_label('Password').fill(admin_account['password'])
-        page.get_by_role('button', name='Sign in').click()
-        organization = page.get_by_role('combobox', name='Organization')
-        expect(organization).to_be_visible()
-        if organization.input_value() != admin_account['org_id']:
-            organization.select_option(admin_account['org_id'])
-        camera = page.get_by_text('Smoke Test Camera', exact=True).first
-        expect(camera).to_be_visible()
-        page.get_by_role('button', name='View model assignment').click()
-        assignment = page.get_by_text('No model assigned', exact=True)
-        expect(assignment).to_be_visible()
+        sign_in(page, smoke_origin, 'viewer@ppe.example', 'viewer-smoke-password')
+        expect(page.get_by_role('link', name='Overview')).to_be_visible()
+        expect(page.get_by_role('link', name='Users & Permissions')).to_have_count(0)
+        expect(page.get_by_role('link', name='Model Management')).to_have_count(0)
 
-        other_sites = f'{smoke_origin}/api/v1/organizations/{other_id}/sites'
-        with page.expect_response(other_sites) as switched:
-            organization.select_option(other_id)
-        assert switched.value.status == 200
-        expect(camera).to_have_count(0)
-        expect(assignment).to_have_count(0)
-        expect(page.get_by_role('columnheader', name='Assigned model')).to_have_count(0)
-        expect(page.get_by_text('smoke-violation', exact=True)).to_have_count(0)
+        page.evaluate("location.hash = 'users'")
+        expect(page.get_by_role('heading', name='Safety overview')).to_be_visible()
 
-        page.route(other_sites, lambda route: route.fulfill(status=401))
-        page.get_by_role('button', name='Refresh data').click()
-        expect(page.get_by_role('heading', name='PPE V2 Sign In')).to_be_visible()
-        expect(page.get_by_role('alert')).to_have_text('Your session has ended. Sign in again.')
+        page.get_by_role('link', name='PPE Incidents').click()
+        expect(page.get_by_role('heading', name='PPE incidents')).to_be_visible()
+        expect(page.get_by_text('smoke-violation', exact=True).first).to_be_visible()
+        expect(page.get_by_role('button', name='Acknowledge')).to_have_count(0)
 
 
 def test_session_expiry_clears_dashboard_without_an_api_error(smoke_origin, admin_account):
@@ -232,7 +266,7 @@ def test_session_expiry_clears_dashboard_without_an_api_error(smoke_origin, admi
         assert remaining > 0
         page.clock.fast_forward(int(remaining) + 1000)
 
-        expect(page.get_by_role('heading', name='PPE V2 Sign In')).to_be_visible()
+        expect(page.get_by_role('heading', name='Sign in to your workspace')).to_be_visible()
         expect(page.get_by_role('alert')).to_have_text('Your session has ended. Sign in again.')
         expect(camera).to_have_count(0)
         expect(page.get_by_text('smoke-violation', exact=True)).to_have_count(0)

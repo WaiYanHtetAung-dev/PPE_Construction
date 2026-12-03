@@ -45,7 +45,10 @@ def transition_incident(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    require_org_role(db, user, organization_id, admin=True)
+    membership = require_org_role(db, user, organization_id)
+    if membership.role not in ('admin', 'operator'):
+        # Keep the same response as an absent organization to avoid leaking membership details.
+        raise HTTPException(404, 'Organization not found')
     condition = (Incident.organization_id == organization_id, Incident.id == str(incident_id))
     expected = 'open' if body.status == 'acknowledged' else 'acknowledged'
     incident = db.scalar(update(Incident).where(*condition, Incident.status == expected)
@@ -56,7 +59,9 @@ def transition_incident(
             raise HTTPException(404, 'Incident not found')
         raise HTTPException(409, 'Invalid incident status transition')
 
-    db.add(AuditLog(organization_id=organization_id, actor_user_id=user.id,
-                    action=f'incident.{body.status}', target_type='incident', target_id=incident.id))
+    db.add(AuditLog(
+        organization_id=organization_id, actor_user_id=user.id,
+        action=f'incident.{body.status}', target_type='incident', target_id=incident.id,
+    ))
     db.commit()
     return incident
