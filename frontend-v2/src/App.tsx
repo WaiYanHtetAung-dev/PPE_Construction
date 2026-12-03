@@ -14,6 +14,7 @@ import {
   Radio,
   Settings as SettingsIcon,
   ShieldCheck,
+  Users,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import {
   ReportsPage,
   SettingsPage,
   SitesPage,
+  UsersPage,
 } from "./pages";
 import type {
   Camera,
@@ -37,6 +39,7 @@ import type {
   Incident,
   IncidentRecord,
   Me,
+  Member,
   Model,
   Period,
   Role,
@@ -51,6 +54,7 @@ const navigation = {
   incidents: { label: "PPE Incidents", title: "PPE incidents", icon: CircleAlert },
   reports: { label: "Reports", title: "Safety reports", icon: FileBarChart2 },
   models: { label: "Model Management", title: "Model management", icon: Layers3 },
+  users: { label: "Users & Permissions", title: "Users and permissions", icon: Users },
   settings: { label: "Settings", title: "Settings", icon: SettingsIcon },
 };
 
@@ -172,8 +176,11 @@ export default function App() {
   const role: Role =
     memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer";
   const isAdmin = role === "admin";
-  const activePage: Page = !isAdmin && page === "models" ? "overview" : page;
-  const visibleRoutes = routes.filter((route) => isAdmin || route !== "models");
+  const activePage: Page =
+    !isAdmin && (page === "models" || page === "users") ? "overview" : page;
+  const visibleRoutes = routes.filter(
+    (route) => isAdmin || (route !== "models" && route !== "users"),
+  );
 
   const expireSession = useCallback(() => {
     sessionStorage.removeItem(SESSION_KEY);
@@ -284,6 +291,9 @@ export default function App() {
         const modelPage = isAdmin
           ? await api.models(orgId, authToken, controller.signal)
           : null;
+        const memberList: Member[] = isAdmin
+          ? await api.members(orgId, authToken, controller.signal)
+          : [];
         if (controller.signal.aborted) return;
 
         const siteNames = new Map<string, string>(sites.map((site) => [site.id, site.name]));
@@ -312,6 +322,7 @@ export default function App() {
         setData({
           cameras,
           incidents,
+          members: memberList,
           models,
           history: buildHistory(incidentPage.items),
           settings: loadSettings(sites[0]?.name ?? "Construction site"),
@@ -551,6 +562,26 @@ export default function App() {
       "Incident updated.",
     );
   };
+
+  const createMember = (email: string, password: string, memberRole: Role) =>
+    mutate(
+      () => api.createMember(organizationId!, token, { email, password, role: memberRole }),
+      (site, created) => ({ ...site, members: [...site.members, created] }),
+      "Account created.",
+    );
+
+  const updateMember = (
+    memberId: string,
+    changes: { role?: Role; is_active?: boolean },
+  ) =>
+    mutate(
+      () => api.updateMember(organizationId!, token, memberId, changes),
+      (site, saved) => ({
+        ...site,
+        members: site.members.map((member) => (member.id === saved.id ? saved : member)),
+      }),
+      "Account updated.",
+    );
 
   const checkMedia = (camera: Camera) => {
     void api
@@ -820,6 +851,15 @@ export default function App() {
                 <ReportsPage data={data} period={period} setPeriod={setPeriod} />
               )}
               {activePage === "models" && isAdmin && <ModelsPage data={data} />}
+              {activePage === "users" && isAdmin && (
+                <UsersPage
+                  members={data.members}
+                  currentUserId={me.id}
+                  busy={busy}
+                  onCreate={createMember}
+                  onUpdate={updateMember}
+                />
+              )}
               {activePage === "settings" && (
                 <SettingsPage
                   settings={data.settings}

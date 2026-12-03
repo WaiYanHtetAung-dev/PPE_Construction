@@ -23,6 +23,7 @@ import {
 import type {
   Camera,
   Incident,
+  Member,
   Period,
   Role,
   Settings,
@@ -673,6 +674,155 @@ export function SettingsPage({
           Display preferences are stored in this browser. Account, role and organization data
           come from FastAPI and PostgreSQL.
         </p>
+      </section>
+    </div>
+  );
+}
+
+const roleLabels: Record<Role, string> = {
+  admin: "Admin — full control",
+  operator: "Operator — day-to-day access",
+  viewer: "Viewer — read only",
+};
+
+export function UsersPage({
+  members,
+  currentUserId,
+  busy,
+  onCreate,
+  onUpdate,
+}: {
+  members: Member[];
+  currentUserId: string;
+  busy: boolean;
+  onCreate: (email: string, password: string, role: Role) => Promise<boolean>;
+  onUpdate: (memberId: string, changes: { role?: Role; is_active?: boolean }) => Promise<boolean>;
+}) {
+  const [role, setRole] = useState<Role>("viewer");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const email = String(fields.get("email")).trim();
+    const password = String(fields.get("password"));
+    if (!email || password.length < 12) return;
+    if (await onCreate(email, password, role)) {
+      form.reset();
+      setRole("viewer");
+    }
+  }
+
+  return (
+    <div className="settings-layout">
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Accounts</h2>
+            <p>{members.length} people can sign in to this organization</p>
+          </div>
+        </div>
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Organization accounts">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Email</th>
+                <th scope="col">Role</th>
+                <th scope="col">Status</th>
+                <th scope="col">Created</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((member) => {
+                const self = member.id === currentUserId;
+                return (
+                  <tr key={member.id}>
+                    <td>
+                      <strong>{member.email}</strong>
+                      {self && <small>You</small>}
+                    </td>
+                    <td>
+                      <select
+                        aria-label={"Role for " + member.email}
+                        value={member.role}
+                        disabled={busy || self}
+                        onChange={(event) =>
+                          void onUpdate(member.id, { role: event.target.value as Role })
+                        }
+                      >
+                        {(Object.keys(roleLabels) as Role[]).map((value) => (
+                          <option key={value} value={value}>
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <Badge value={member.is_active ? "Active" : "Disabled"} />
+                    </td>
+                    <td>{new Date(member.created_at).toLocaleDateString()}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="button small"
+                        disabled={busy || self}
+                        onClick={() => void onUpdate(member.id, { is_active: !member.is_active })}
+                      >
+                        {member.is_active ? "Disable" : "Enable"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!members.length && (
+                <tr>
+                  <td colSpan={5} className="empty">No accounts yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Create account</h2>
+            <p>Add a teammate who can sign in to this organization</p>
+          </div>
+        </div>
+        <form className="form" onSubmit={submit}>
+          <label>
+            Email
+            <input name="email" type="email" required autoComplete="off" placeholder="teammate@example.com" />
+          </label>
+          <label>
+            Temporary password
+            <input
+              name="password"
+              type="password"
+              required
+              minLength={12}
+              maxLength={128}
+              autoComplete="new-password"
+              placeholder="At least 12 characters"
+            />
+          </label>
+          <label>
+            Role
+            <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
+              {(Object.keys(roleLabels) as Role[]).map((value) => (
+                <option key={value} value={value}>
+                  {roleLabels[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="button primary" type="submit" disabled={busy}>
+            Create account
+          </button>
+        </form>
       </section>
     </div>
   );

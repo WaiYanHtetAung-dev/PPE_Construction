@@ -10,6 +10,7 @@ from app.api import (
     model_catalog,
     platform_models,
     sites,
+    users,
 )
 from app.config import get_settings
 from app.db.session import engine
@@ -51,3 +52,4 @@ app.include_router(platform_models.router, prefix='/api/v1')
 app.include_router(model_catalog.router, prefix='/api/v1')
 app.include_router(camera_models.router, prefix='/api/v1')
 app.include_router(camera_media.router, prefix='/api/v1')
+app.include_router(users.router, prefix='/api/v1')

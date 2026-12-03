@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -27,6 +28,29 @@ class MeOutput(BaseModel):
     id: str
     email: EmailStr
     memberships: list[MembershipOutput]
+
+
+class UserCreateInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal['admin', 'operator', 'viewer'] = 'viewer'
+
+
+class UserUpdateInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    role: Literal['admin', 'operator', 'viewer'] | None = None
+    is_active: bool | None = None
+
+
+class MemberOutput(BaseModel):
+    id: str
+    email: EmailStr
+    role: str
+    is_active: bool
+    created_at: datetime
 
 
 class SiteInput(BaseModel):

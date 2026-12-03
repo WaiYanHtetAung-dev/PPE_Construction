@@ -7,6 +7,7 @@ import type {
   LoginResponse,
   Me,
   MediaStatus,
+  Member,
   ModelPage,
   Site,
 } from "./types";
@@ -131,6 +132,34 @@ export const api = {
       token,
       signal,
     });
+  },
+
+  members(organizationId: string, token: string, signal?: AbortSignal) {
+    return request<Member[]>(`${orgPath(organizationId)}/users`, { token, signal });
+  },
+
+  createMember(
+    organizationId: string,
+    token: string,
+    body: { email: string; password: string; role: Member["role"] },
+  ) {
+    return request<Member>(`${orgPath(organizationId)}/users`, {
+      method: "POST",
+      token,
+      body,
+    });
+  },
+
+  updateMember(
+    organizationId: string,
+    token: string,
+    memberId: string,
+    body: { role?: Member["role"]; is_active?: boolean },
+  ) {
+    return request<Member>(
+      `${orgPath(organizationId)}/users/${encodeURIComponent(memberId)}`,
+      { method: "PATCH", token, body },
+    );
   },
 
   mediaStatus(

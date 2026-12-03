@@ -86,6 +86,14 @@ export type MediaStatus = {
   preview_available: boolean;
 };
 
+export type Member = {
+  id: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+};
+
 export type CameraStatus = "Online" | "Offline" | "Maintenance";
 
 export type Camera = {
@@ -140,6 +148,7 @@ export type Settings = {
 export type SiteData = {
   cameras: Camera[];
   incidents: Incident[];
+  members: Member[];
   models: Model[];
   history: DailyMetrics[];
   settings: Settings;
