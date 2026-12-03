@@ -162,6 +162,8 @@ dialog:has(.preview-dialog) { width: min(780px, calc(100% - 32px)); }
 dialog::backdrop { background: #10192caa; }
 .dialog-head, .notice { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 16px; }
 .preview-dialog { padding: 0 15px 15px; }
+.camera-media { display: grid; justify-items: start; gap: 8px; }
+.camera-media video { width: min(20rem, 80vw); max-width: 100%; background: #111827; }
 .notification-list { display: grid; gap: 8px; padding: 0 16px 16px; }
 .notification-list p { display: flex; align-items: center; gap: 8px; padding: 10px; background: #f5f7fb; border-radius: 6px; }
 .notification-list small { display: block; color: var(--muted); }

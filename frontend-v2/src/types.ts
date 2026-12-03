@@ -68,14 +68,6 @@ export type ModelPage = {
   offset: number;
 };
 
-export type Member = {
-  id: string;
-  email: string;
-  role: Role;
-  is_active: boolean;
-  created_at: string;
-};
-
 export type MediaState = "disabled" | "not_monitored" | "offline" | "online";
 
 export type AssignmentModel = {
@@ -153,7 +145,6 @@ export type SiteData = {
   settings: Settings;
   observedAt: string;
   sites: Site[];
-  members: Member[];
 };
 
 export type Period = 7 | 14 | 30;

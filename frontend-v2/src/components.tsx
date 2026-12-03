@@ -511,17 +511,17 @@ export function ModelAssignmentDialog({
           <>
             <p className="muted-small">
               {assignment.model_version
-                ? `Current model: ${assignment.model_version.model_key} v${assignment.model_version.version}`
-                : "No model assigned"}{" "}
-              · revision {assignment.revision}
+                ? `${assignment.model_version.model_key} · Version ${assignment.model_version.version}`
+                : "No model assigned"}
             </p>
+            <p className="muted-small">Assignment revision {assignment.revision}</p>
             <label>
               Eligible model version
               <select value={selected} onChange={(event) => setSelected(event.target.value)}>
                 <option value="">No model assigned</option>
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>
-                    {model.name} v{model.version}
+                    {model.name} · Version {model.version}
                   </option>
                 ))}
               </select>

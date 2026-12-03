@@ -2,7 +2,7 @@
 
 import argparse
 from pathlib import Path
-from re import fullmatch
+from re import compile, fullmatch
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -25,7 +25,7 @@ def verify_dashboard(browser, origin, password):
     page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
     page.clock.install()
     assert page.goto(origin).ok
-    sign_in = page.get_by_role('heading', name='PPE V2 Sign In')
+    sign_in = page.get_by_role('heading', name='Sign in to your workspace')
     expect(sign_in).to_be_visible()
     assert page.request.get(origin + '/health/ready').ok
     assert page.request.get(origin + '/internal/v1/cameras').status == 404
@@ -38,6 +38,7 @@ def verify_dashboard(browser, origin, password):
     organization = page.get_by_role('combobox', name='Organization')
     expect(organization).to_be_visible()
     organization.select_option(NORTH)
+    page.get_by_role('link', name='Sites & Cameras').click()
     north = f'{origin}/api/v1/organizations/{NORTH}'
     south = f'{origin}/api/v1/organizations/{SOUTH}'
     restricted = f'{origin}/api/v1/organizations/{UNASSIGNED}'
@@ -52,6 +53,7 @@ def verify_dashboard(browser, origin, password):
     page.get_by_role('button', name='Refresh data').click()
     expect(page.get_by_text(registration['name'], exact=True)).to_be_visible()
 
+    page.get_by_role('link', name='PPE Incidents').click()
     row = page.get_by_role('row').filter(has_text='North synthetic fixture')
     data = page.request.get(north + '/incidents', headers=headers).json()
     assert data['total'] == 1
@@ -63,11 +65,11 @@ def verify_dashboard(browser, origin, password):
         with page.expect_response(status_path) as response:
             row.get_by_role('button', name=action).click()
         assert response.value.status == 200
-        expect(row.get_by_text(status, exact=True)).to_be_visible()
+        expect(row.get_by_text(status.title(), exact=True)).to_be_visible()
     assert page.request.patch(status_path, headers=headers, data={'status': 'resolved'}).status == 409
 
     organization.select_option(SOUTH)
-    expect(page.get_by_text('South Synthetic Camera', exact=True).first).to_be_visible()
+    expect(page.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
     expect(row).to_have_count(0)
     expect(page.get_by_role('button', name='Acknowledge')).to_have_count(0)
     data = page.request.get(south + '/incidents', headers=headers).json()
@@ -77,7 +79,7 @@ def verify_dashboard(browser, origin, password):
     assert page.request.patch(f'{north}/incidents/{viewer_incident}/status', headers=headers,
                               data={'status': 'acknowledged'}).status == 404
     organization.select_option(NORTH)
-    expect(row.get_by_text('resolved', exact=True)).to_be_visible()
+    expect(row.get_by_text('Resolved', exact=True)).to_be_visible()
 
     with page.expect_response(f'{origin}/api/v1/auth/logout') as logout:
         page.get_by_role('button', name='Sign out').click()
@@ -108,6 +110,7 @@ def open_north_dashboard(browser, origin, password):
 
 def verify_media(browser, origin, password, state):
     page, session, _ = open_north_dashboard(browser, origin, password)
+    page.get_by_role('link', name='Sites & Cameras').click()
     row = page.locator('#cameras').get_by_role('row').filter(has_text='North Synthetic Camera')
     row.get_by_role('button', name='Check camera status').click()
     north = f'{origin}/api/v1/organizations/{NORTH}/cameras/{NORTH_CAMERA}/media'
@@ -132,6 +135,7 @@ def verify_media(browser, origin, password, state):
         assert playback.value.status == 200
         assert playback.value.headers['cache-control'] == 'no-store'
         page.wait_for_function("document.querySelector('video')?.readyState >= 2")
+        expect(row.get_by_label('Camera video preview')).to_have_attribute('src', compile(r'^blob:'))
     page.get_by_role('button', name='Sign out').click()
     expect(page.locator('video')).to_have_count(0)
 
@@ -144,31 +148,38 @@ def verify_probe_incident(browser, origin, password):
     assert response.ok
     events = [item for item in response.json()['items'] if item['violation_type'] == PROBE_VIOLATION]
     assert len(events) == 1 and events[0]['camera_id'] == NORTH_CAMERA and events[0]['status'] == 'open'
+    page.get_by_role('link', name='PPE Incidents').click()
     fixture = page.get_by_text(PROBE_VIOLATION.replace('_', ' '), exact=True)
     expect(fixture).to_be_visible()
     expect(fixture).to_have_count(1)
     model_path = f'{origin}/api/v1/organizations/{NORTH}/cameras/{NORTH_CAMERA}/model'
     assert page.request.get(model_path).status == 401
     assert page.request.get(model_path.replace(NORTH, SOUTH), headers=headers).status == 404
+    page.get_by_role('link', name='Sites & Cameras').click()
     camera = page.locator('#cameras').get_by_role('row').filter(has_text='North Synthetic Camera')
     with page.expect_response(model_path) as assignment:
         camera.get_by_role('button', name='View model assignment').click()
     assert assignment.value.status == 200
     assert set(assignment.value.json()['model_version']) == {'id', 'model_key', 'version'}
-    assigned_model = camera.get_by_text('synthetic-compose · Version 1', exact=True)
+    dialog = page.get_by_role('dialog')
+    assigned_model = dialog.locator('p').filter(has_text='synthetic-compose · Version 1')
     expect(assigned_model).to_be_visible()
-    expect(camera.get_by_text('Assignment revision 0', exact=True)).to_be_visible()
+    expect(dialog.get_by_text('Assignment revision 0', exact=True)).to_be_visible()
+    dialog.get_by_role('button', name='Close dialog').click()
     organization.select_option(SOUTH)
     expect(page.get_by_text('South Synthetic Camera', exact=True).first).to_be_visible()
-    expect(fixture).to_have_count(0)
     expect(assigned_model).to_have_count(0)
     expect(page.get_by_role('button', name='View model assignment')).to_have_count(0)
+    page.get_by_role('link', name='PPE Incidents').click()
+    expect(page.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
+    expect(fixture).to_have_count(0)
     print('PPE_COMPOSE_INCIDENT_BROWSER: exactly one probe incident in the authorized organization')
     print('PPE_COMPOSE_MODEL_BROWSER: assigned model visible only to the authorized organization admin')
 
 
 def verify_model_switch(browser, origin, password, version):
     page, session, _ = open_north_dashboard(browser, origin, password)
+    page.get_by_role('link', name='Sites & Cameras').click()
     model_path = f'{origin}/api/v1/organizations/{NORTH}/cameras/{NORTH_CAMERA}/model'
     camera = page.locator('#cameras').get_by_role('row').filter(has_text='North Synthetic Camera')
     with page.expect_response(model_path) as displayed:
@@ -177,18 +188,20 @@ def verify_model_switch(browser, origin, password, version):
     previous = displayed.value.json()
     assert previous['model_version']['version'] != version
 
-    camera.get_by_role('button', name='Change model', exact=True).click()
-    choices = camera.get_by_label('Eligible model version')
+    dialog = page.get_by_role('dialog')
+    choices = dialog.get_by_label('Eligible model version')
     choices.select_option(label=f'synthetic-compose · Version {version}')
     body = {'model_version_id': choices.input_value(), 'expected_revision': previous['revision']}
     headers = {'Authorization': 'Bearer ' + session['access_token']}
     assert page.request.put(model_path.replace(NORTH, SOUTH), headers=headers, data=body).status == 404
     with page.expect_response(lambda response: response.url == model_path and response.request.method == 'PUT') as saved:
-        camera.get_by_role('button', name='Save model assignment').click()
+        dialog.get_by_role('button', name='Save model assignment').click()
     assert saved.value.status == 200 and saved.value.request.post_data_json == body
     expected_revision = previous['revision'] + 1
-    expect(camera.get_by_text(f'synthetic-compose · Version {version}', exact=True)).to_be_visible()
-    expect(camera.get_by_text(f'Assignment revision {expected_revision}', exact=True)).to_be_visible()
+    expect(dialog).to_have_count(0)
+    camera.get_by_role('button', name='View model assignment').click()
+    expect(dialog.locator('p').filter(has_text=f'synthetic-compose · Version {version}')).to_be_visible()
+    expect(dialog.get_by_text(f'Assignment revision {expected_revision}', exact=True)).to_be_visible()
     assert page.request.put(model_path, headers=headers, data=body).status == 409
     history = page.request.get(model_path + '/history', headers=headers)
     assert history.status == 200

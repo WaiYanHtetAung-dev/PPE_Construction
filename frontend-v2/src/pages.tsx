@@ -6,11 +6,11 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  UserPlus,
   Video,
 } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
+import CameraMediaPreview from "./CameraMediaPreview";
 import {
   Badge,
   CameraFeed,
@@ -23,7 +23,6 @@ import {
 import type {
   Camera,
   Incident,
-  Member,
   Period,
   Role,
   Settings,
@@ -211,6 +210,9 @@ export function SitesPage({
   onAddSite,
   onAddCamera,
   onAssignModel,
+  organizationId,
+  token,
+  expireSession,
 }: {
   data: SiteData;
   isAdmin: boolean;
@@ -223,6 +225,9 @@ export function SitesPage({
     enabled: boolean,
   ) => Promise<boolean>;
   onAssignModel?: (camera: Camera) => void;
+  organizationId: string;
+  token: string;
+  expireSession: () => void;
 }) {
   const [addingSite, setAddingSite] = useState(false);
   const [addingCamera, setAddingCamera] = useState(false);
@@ -309,7 +314,7 @@ export function SitesPage({
                 <th scope="col">Camera</th>
                 <th scope="col">Site</th>
                 <th scope="col">Stream reference</th>
-                <th scope="col">Status</th>
+                <th scope="col">Configuration</th>
                 <th scope="col">Media</th>
                 {onAssignModel && <th scope="col">Action</th>}
               </tr>
@@ -326,9 +331,16 @@ export function SitesPage({
                     <code>{camera.streamRef}</code>
                   </td>
                   <td>
-                    <Badge value={camera.status} />
+                    <Badge value={camera.enabled ? "Enabled" : "Disabled"} />
                   </td>
-                  <td>{camera.mediaState ? camera.mediaState.replace("_", " ") : "Not checked"}</td>
+                  <td>
+                    <CameraMediaPreview
+                      cameraId={camera.id}
+                      organizationId={organizationId}
+                      token={token}
+                      expireSession={expireSession}
+                    />
+                  </td>
                   {onAssignModel && (
                     <td>
                       <button
@@ -663,203 +675,5 @@ export function SettingsPage({
         </p>
       </section>
     </div>
-  );
-}
-
-export function UsersPage({
-  members,
-  currentUserId,
-  busy,
-  onCreate,
-  onUpdate,
-}: {
-  members: Member[];
-  currentUserId: string;
-  busy: boolean;
-  onCreate: (email: string, password: string, role: Role) => Promise<boolean>;
-  onUpdate: (member: Member, change: { role?: Role; is_active?: boolean }) => void;
-}) {
-  const [adding, setAdding] = useState(false);
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-
-  function generatePassword() {
-    const bytes = new Uint8Array(18);
-    crypto.getRandomValues(bytes);
-    const value = btoa(String.fromCharCode(...bytes))
-      .replace(/[^A-Za-z0-9]/g, "")
-      .slice(0, 20);
-    setPassword(value);
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    const fields = new FormData(event.currentTarget);
-    const email = String(fields.get("email")).trim();
-    const role = String(fields.get("role")) as Role;
-    if (!email || password.length < 12) {
-      setError("Password must be at least 12 characters.");
-      return;
-    }
-    if (await onCreate(email, password, role)) {
-      setAdding(false);
-      setPassword("");
-    }
-  }
-
-  return (
-    <>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Accounts &amp; permissions</h2>
-            <p>{members.length} members in this organization</p>
-          </div>
-          <button className="button primary" onClick={() => setAdding(true)}>
-            <UserPlus size={17} /> Add account
-          </button>
-        </div>
-        <div className="table-scroll" tabIndex={0} role="region" aria-label="Organization accounts">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Account</th>
-                <th scope="col">Role</th>
-                <th scope="col">Status</th>
-                <th scope="col">Created</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((member) => {
-                const self = member.id === currentUserId;
-                return (
-                  <tr key={member.id}>
-                    <td>
-                      <strong>{member.email}</strong>
-                      <small>{member.id}{self ? " · you" : ""}</small>
-                    </td>
-                    <td>
-                      <select
-                        aria-label={"Role for " + member.email}
-                        value={member.role}
-                        disabled={busy || self}
-                        onChange={(event) =>
-                          onUpdate(member, { role: event.target.value as Role })
-                        }
-                      >
-                        <option value="admin">Admin</option>
-                        <option value="operator">Operator</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
-                    </td>
-                    <td>
-                      <Badge value={member.is_active ? "Active" : "Disabled"} />
-                    </td>
-                    <td>{dateLabel(member.created_at)}</td>
-                    <td>
-                      <button
-                        className="button small"
-                        disabled={busy || self}
-                        onClick={() => onUpdate(member, { is_active: !member.is_active })}
-                      >
-                        {member.is_active ? "Disable" : "Enable"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {!members.length && <p className="empty">No accounts found.</p>}
-        </div>
-        <p className="muted-small table-note">
-          Administrators manage accounts. Operators can acknowledge and resolve incidents.
-          Viewers have read-only access. You cannot remove your own administrator access or
-          disable the last active administrator.
-        </p>
-      </section>
-
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Permission matrix</h2>
-            <p>Effective capabilities by organization role</p>
-          </div>
-        </div>
-        <div className="table-scroll">
-          <table className="matrix">
-            <thead>
-              <tr>
-                <th scope="col">Capability</th>
-                <th scope="col">Admin</th>
-                <th scope="col">Operator</th>
-                <th scope="col">Viewer</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                ["View dashboard, sites and incidents", true, true, true],
-                ["Acknowledge and resolve incidents", true, true, false],
-                ["Add sites and cameras", true, false, false],
-                ["Assign detection models", true, false, false],
-                ["Create accounts and change roles", true, false, false],
-              ].map(([capability, admin, operator, viewer]) => (
-                <tr key={String(capability)}>
-                  <td>{capability}</td>
-                  <td>{admin ? "Allowed" : "—"}</td>
-                  <td>{operator ? "Allowed" : "—"}</td>
-                  <td>{viewer ? "Allowed" : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {adding && (
-        <Dialog title="Add account" close={() => setAdding(false)}>
-          <form className="form" onSubmit={submit}>
-            <p>
-              The account is created in this organization. Share the initial password through a
-              secure channel and ask the user to change it.
-            </p>
-            <label>
-              Email
-              <input name="email" type="email" required autoComplete="off" placeholder="operator@example.com" />
-            </label>
-            <label>
-              Initial password
-              <input
-                name="password"
-                type="text"
-                required
-                minLength={12}
-                maxLength={128}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="new-password"
-              />
-            </label>
-            <button type="button" className="button small" onClick={generatePassword}>
-              Generate strong password
-            </button>
-            <label>
-              Role
-              <select name="role" defaultValue="operator">
-                <option value="admin">Admin</option>
-                <option value="operator">Operator</option>
-                <option value="viewer">Viewer</option>
-              </select>
-            </label>
-            {error && <p role="alert" className="auth-error">{error}</p>}
-            <button type="submit" className="button primary" disabled={busy}>
-              <UserPlus size={17} /> Create account
-            </button>
-          </form>
-        </Dialog>
-      )}
-    </>
   );
 }

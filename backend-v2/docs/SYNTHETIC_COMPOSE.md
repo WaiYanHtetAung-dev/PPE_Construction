@@ -32,7 +32,7 @@ generated environment selects a new project name and credentials. Avoid
 exporting variables named `PPE_LAB_*` or `COMPOSE_PROJECT_NAME` in the shell
 that runs the lab so Compose uses the generated values.
 
-Select **Check camera status** for **North Synthetic Camera** and wait for
+Open **Sites & Cameras**, select **Check camera status** for **North Synthetic Camera**, and wait for
 **Online**. Use **Load video preview** to open a short H.264 clip. The lab
 creates video in the synthetic site container. Its RTSP server listens only on
 that container's loopback. The publisher initiates authenticated, encrypted
@@ -48,9 +48,9 @@ read-only. Internal HTTPS is pinned to a disposable CA. The snapshot and
 eligibility listeners use separate read-only PostgreSQL roles. The fixture's
 signing key exists only in the bootstrap process.
 
-As a North organization admin, select **View model assignment → Change model**
-on the camera row. Select a verified version and click **Save model assignment**.
-The assigned version and revision update after the server commits the change.
+As a North organization admin, select **View model assignment** on the camera
+row. In the dialog, select an eligible model version and click **Save model
+assignment**. Reopen the dialog to see the saved version and revision.
 If another admin changed the assignment first, refresh the current assignment
 before retrying. South's viewer role has no assignment control. Version 1
 produces synthetic detections and version 2 produces an empty result. Both

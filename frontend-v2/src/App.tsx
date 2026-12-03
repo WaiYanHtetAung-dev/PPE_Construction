@@ -14,13 +14,13 @@ import {
   Radio,
   Settings as SettingsIcon,
   ShieldCheck,
-  Users,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
-import { Badge, CameraFeed, dateLabel, Dialog, ModelAssignmentDialog } from "./components";
+import CameraMediaPreview from "./CameraMediaPreview";
+import { Badge, dateLabel, Dialog, ModelAssignmentDialog } from "./components";
 import {
   IncidentsPage,
   LivePage,
@@ -29,7 +29,6 @@ import {
   ReportsPage,
   SettingsPage,
   SitesPage,
-  UsersPage,
 } from "./pages";
 import type {
   Camera,
@@ -38,7 +37,6 @@ import type {
   Incident,
   IncidentRecord,
   Me,
-  Member,
   Model,
   Period,
   Role,
@@ -53,7 +51,6 @@ const navigation = {
   incidents: { label: "PPE Incidents", title: "PPE incidents", icon: CircleAlert },
   reports: { label: "Reports", title: "Safety reports", icon: FileBarChart2 },
   models: { label: "Model Management", title: "Model management", icon: Layers3 },
-  users: { label: "Users & Permissions", title: "Users and permissions", icon: Users },
   settings: { label: "Settings", title: "Settings", icon: SettingsIcon },
 };
 
@@ -175,12 +172,8 @@ export default function App() {
   const role: Role =
     memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer";
   const isAdmin = role === "admin";
-  const canOperate = role === "admin" || role === "operator";
-  const activePage: Page =
-    !isAdmin && (page === "users" || page === "models") ? "overview" : page;
-  const visibleRoutes = routes.filter(
-    (route) => isAdmin || (route !== "users" && route !== "models"),
-  );
+  const activePage: Page = !isAdmin && page === "models" ? "overview" : page;
+  const visibleRoutes = routes.filter((route) => isAdmin || route !== "models");
 
   const expireSession = useCallback(() => {
     sessionStorage.removeItem(SESSION_KEY);
@@ -190,6 +183,8 @@ export default function App() {
     setExpiresAt(null);
     setData(undefined);
     setSelectedOrg(null);
+    setPreview(undefined);
+    setModelCamera(undefined);
     setAuthError("Your session has ended. Sign in again.");
   }, []);
 
@@ -289,7 +284,6 @@ export default function App() {
         const modelPage = isAdmin
           ? await api.models(orgId, authToken, controller.signal)
           : null;
-        const members = isAdmin ? await api.members(orgId, authToken) : [];
         if (controller.signal.aborted) return;
 
         const siteNames = new Map<string, string>(sites.map((site) => [site.id, site.name]));
@@ -298,7 +292,7 @@ export default function App() {
           .map((record) => toCamera(record, siteNames.get(record.site_id) ?? "Unassigned"));
         const incidents: Incident[] = incidentPage.items.map((item) => ({
           id: item.id,
-          violation: item.violation_type,
+          violation: item.violation_type.replaceAll("_", " "),
           cameraId: item.camera_id ?? "unassigned",
           severity: severityFor(item.violation_type),
           status: titleCase(item.status) as Incident["status"],
@@ -323,7 +317,6 @@ export default function App() {
           settings: loadSettings(sites[0]?.name ?? "Construction site"),
           observedAt: new Date().toISOString(),
           sites,
-          members,
         });
         setLoadError("");
       } catch (error) {
@@ -391,6 +384,8 @@ export default function App() {
     setData(undefined);
     setAuthError("");
     setNotice(undefined);
+    setPreview(undefined);
+    setModelCamera(undefined);
     if (current) {
       try {
         await api.logout(current);
@@ -496,10 +491,6 @@ export default function App() {
               {loginBusy ? "Signing in…" : "Sign in"}
             </button>
           </form>
-          <p className="login-foot">
-            Accounts are created by an organization administrator under Users &amp;
-            Permissions.
-          </p>
         </section>
       </div>
     );
@@ -540,24 +531,6 @@ export default function App() {
       }),
       "Camera added.",
     );
-
-  const createMember = (email: string, password: string, nextRole: Role) =>
-    mutate(
-      () => api.createMember(organizationId!, token, { email, password, role: nextRole }),
-      (site, member) => ({ ...site, members: [...site.members, member] }),
-      "Account created.",
-    );
-
-  const updateMember = (member: Member, change: { role?: Role; is_active?: boolean }) => {
-    void mutate(
-      () => api.updateMember(organizationId!, token, member.id, change),
-      (site, saved) => ({
-        ...site,
-        members: site.members.map((row) => (row.id === saved.id ? saved : row)),
-      }),
-      "Permissions updated.",
-    );
-  };
 
   const updateIncident = (incident: Incident) => {
     const next = incident.rawStatus === "open" ? "acknowledged" : "resolved";
@@ -663,7 +636,13 @@ export default function App() {
             <select
               aria-label="Organization"
               value={organizationId ?? ""}
-              onChange={(event) => setSelectedOrg(event.target.value)}
+              onChange={(event) => {
+                if (event.target.value === organizationId) return;
+                setPreview(undefined);
+                setModelCamera(undefined);
+                setData(undefined);
+                setSelectedOrg(event.target.value);
+              }}
             >
               {memberships.map((item) => (
                 <option key={item.organization_id} value={item.organization_id}>
@@ -815,11 +794,15 @@ export default function App() {
               {activePage === "live" && (
                 <LivePage cameras={data.cameras} onOpen={setPreview} onCheck={checkMedia} />
               )}
-              {activePage === "cameras" && (
+              {activePage === "cameras" && organizationId && (
                 <SitesPage
+                  key={organizationId}
                   data={data}
                   isAdmin={isAdmin}
                   busy={busy}
+                  organizationId={organizationId}
+                  token={token}
+                  expireSession={expireSession}
                   onAddSite={addSite}
                   onAddCamera={addCamera}
                   onAssignModel={isAdmin ? setModelCamera : undefined}
@@ -830,22 +813,13 @@ export default function App() {
                   data={data}
                   update={updateIncident}
                   busy={busy}
-                  canOperate={canOperate}
+                  canOperate={isAdmin}
                 />
               )}
               {activePage === "reports" && (
                 <ReportsPage data={data} period={period} setPeriod={setPeriod} />
               )}
               {activePage === "models" && isAdmin && <ModelsPage data={data} />}
-              {activePage === "users" && isAdmin && (
-                <UsersPage
-                  members={data.members}
-                  currentUserId={me.id}
-                  busy={busy}
-                  onCreate={createMember}
-                  onUpdate={updateMember}
-                />
-              )}
               {activePage === "settings" && (
                 <SettingsPage
                   settings={data.settings}
@@ -860,10 +834,15 @@ export default function App() {
           )}
         </main>
       </div>
-      {preview && (
+      {preview && organizationId && (
         <Dialog title={preview.name} close={() => setPreview(undefined)}>
           <div className="preview-dialog">
-            <CameraFeed camera={preview} />
+            <CameraMediaPreview
+              cameraId={preview.id}
+              organizationId={organizationId}
+              token={token}
+              expireSession={expireSession}
+            />
           </div>
         </Dialog>
       )}

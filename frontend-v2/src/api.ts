@@ -7,9 +7,7 @@ import type {
   LoginResponse,
   Me,
   MediaStatus,
-  Member,
   ModelPage,
-  Role,
   Site,
 } from "./types";
 
@@ -135,34 +133,6 @@ export const api = {
     });
   },
 
-  members(organizationId: string, token: string, signal?: AbortSignal) {
-    return request<Member[]>(`${orgPath(organizationId)}/users`, { token, signal });
-  },
-
-  createMember(
-    organizationId: string,
-    token: string,
-    body: { email: string; password: string; role: Role },
-  ) {
-    return request<Member>(`${orgPath(organizationId)}/users`, {
-      method: "POST",
-      token,
-      body,
-    });
-  },
-
-  updateMember(
-    organizationId: string,
-    token: string,
-    memberId: string,
-    body: { role?: Role; is_active?: boolean },
-  ) {
-    return request<Member>(
-      `${orgPath(organizationId)}/users/${encodeURIComponent(memberId)}`,
-      { method: "PATCH", token, body },
-    );
-  },
-
   mediaStatus(
     organizationId: string,
     token: string,
@@ -173,6 +143,22 @@ export const api = {
       `${orgPath(organizationId)}/cameras/${encodeURIComponent(cameraId)}/media/status`,
       { token, signal },
     );
+  },
+
+  async mediaPreview(organizationId: string, token: string, cameraId: string, signal: AbortSignal) {
+    const path = `${orgPath(organizationId)}/cameras/${encodeURIComponent(cameraId)}/media/preview`;
+    const response = await fetch(`/api/v1${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "video/mp4" },
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+    });
+    if (!response.ok) throw new ApiError(response.status);
+    if (response.headers.get("Content-Type") !== "video/mp4") {
+      throw new Error("Unexpected camera preview format");
+    }
+    return response.blob();
   },
 
   assignment(

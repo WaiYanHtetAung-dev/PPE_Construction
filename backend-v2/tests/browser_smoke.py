@@ -117,6 +117,9 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
             page.get_by_role('button', name='Sign in').click()
         assert login.value.status == 200
         token = login.value.json()['access_token']
+        assert page.request.get(f'{smoke_origin}{prefix}/users', headers={
+            'Authorization': f'Bearer {token}',
+        }).status == 404
 
         expect(sign_in_heading).to_have_count(0)
         expect(page.get_by_text('Smoke Test Site', exact=True).first).to_be_visible()
@@ -192,34 +195,6 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
         }).status == 401
 
 
-def test_admin_creates_account_and_manages_permissions(smoke_origin, admin_account):
-    email = 'new-operator@ppe.example'
-    with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
-        page = browser.new_page()
-        sign_in(page, smoke_origin, admin_account['email'], admin_account['password'])
-        page.get_by_role('link', name='Users & Permissions').click()
-        expect(page.get_by_role('heading', name='Users and permissions')).to_be_visible()
-        accounts = page.get_by_role('region', name='Organization accounts')
-        expect(accounts.get_by_text(admin_account['email'], exact=True)).to_be_visible()
-
-        page.get_by_role('button', name='Add account').click()
-        dialog = page.get_by_role('dialog')
-        dialog.get_by_label('Email').fill(email)
-        dialog.get_by_role('button', name='Generate strong password').click()
-        assert len(dialog.get_by_label('Initial password').input_value()) == 20
-        dialog.get_by_label('Role').select_option('operator')
-        dialog.get_by_role('button', name='Create account').click()
-        expect(page.get_by_text('Account created.', exact=True)).to_be_visible()
-        expect(accounts.get_by_text(email, exact=True)).to_be_visible()
-
-        page.get_by_label(f'Role for {email}').select_option('viewer')
-        expect(page.get_by_text('Permissions updated.', exact=True)).to_be_visible()
-        row = page.get_by_role('row').filter(has_text=email)
-        row.get_by_role('button', name='Disable').click()
-        expect(page.get_by_text('Permissions updated.', exact=True)).to_be_visible()
-        expect(row.get_by_text('Disabled', exact=True)).to_be_visible()
-
-
 def test_viewer_has_read_only_navigation(smoke_origin, admin_account):
     with SessionLocal.begin() as db:
         viewer = User(
@@ -239,7 +214,7 @@ def test_viewer_has_read_only_navigation(smoke_origin, admin_account):
         expect(page.get_by_role('link', name='Users & Permissions')).to_have_count(0)
         expect(page.get_by_role('link', name='Model Management')).to_have_count(0)
 
-        page.evaluate("location.hash = 'users'")
+        page.evaluate("location.hash = 'models'")
         expect(page.get_by_role('heading', name='Safety overview')).to_be_visible()
 
         page.get_by_role('link', name='PPE Incidents').click()
