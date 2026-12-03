@@ -54,7 +54,8 @@ def verify_dashboard(browser, origin, password):
     expect(page.get_by_text(registration['name'], exact=True)).to_be_visible()
 
     page.get_by_role('link', name='PPE Incidents').click()
-    row = page.get_by_role('row').filter(has_text='North synthetic fixture')
+    records = page.get_by_role('region', name='PPE incident records')
+    row = records.get_by_role('row').filter(has_text='North synthetic fixture')
     data = page.request.get(north + '/incidents', headers=headers).json()
     assert data['total'] == 1
     incident = data['items'][0]['id']
@@ -69,7 +70,7 @@ def verify_dashboard(browser, origin, password):
     assert page.request.patch(status_path, headers=headers, data={'status': 'resolved'}).status == 409
 
     organization.select_option(SOUTH)
-    expect(page.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
+    expect(records.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
     expect(row).to_have_count(0)
     expect(page.get_by_role('button', name='Acknowledge')).to_have_count(0)
     data = page.request.get(south + '/incidents', headers=headers).json()
@@ -149,7 +150,8 @@ def verify_probe_incident(browser, origin, password):
     events = [item for item in response.json()['items'] if item['violation_type'] == PROBE_VIOLATION]
     assert len(events) == 1 and events[0]['camera_id'] == NORTH_CAMERA and events[0]['status'] == 'open'
     page.get_by_role('link', name='PPE Incidents').click()
-    fixture = page.get_by_text(PROBE_VIOLATION.replace('_', ' '), exact=True)
+    records = page.get_by_role('region', name='PPE incident records')
+    fixture = records.get_by_text(PROBE_VIOLATION.replace('_', ' '), exact=True)
     expect(fixture).to_be_visible()
     expect(fixture).to_have_count(1)
     model_path = f'{origin}/api/v1/organizations/{NORTH}/cameras/{NORTH_CAMERA}/model'
@@ -171,7 +173,7 @@ def verify_probe_incident(browser, origin, password):
     expect(assigned_model).to_have_count(0)
     expect(page.get_by_role('button', name='View model assignment')).to_have_count(0)
     page.get_by_role('link', name='PPE Incidents').click()
-    expect(page.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
+    expect(records.get_by_text('South synthetic fixture', exact=True)).to_be_visible()
     expect(fixture).to_have_count(0)
     print('PPE_COMPOSE_INCIDENT_BROWSER: exactly one probe incident in the authorized organization')
     print('PPE_COMPOSE_MODEL_BROWSER: assigned model visible only to the authorized organization admin')
