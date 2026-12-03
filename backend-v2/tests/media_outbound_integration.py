@@ -124,12 +124,15 @@ def check_browser(origin, camera, organization_path, admin_account):
             page.get_by_label('Email').fill(admin_account['email'])
             page.get_by_label('Password').fill(admin_account['password'])
             page.get_by_role('button', name='Sign in').click()
-            page.get_by_role('button', name='Check camera status').click()
-            expect(page.get_by_text('Online', exact=True)).to_be_visible(timeout=15000)
+            page.get_by_role('link', name='Sites & Cameras').click()
+            row = page.locator('#cameras').get_by_role('row').filter(has_text=camera)
+            row.get_by_role('button', name='Check camera status').click()
+            expect(row.get_by_text('Online', exact=True)).to_be_visible(timeout=15000)
             with page.expect_response(f'{api}/preview') as playback:
-                page.get_by_role('button', name='Load video preview').click()
+                row.get_by_role('button', name='Load video preview').click()
             assert playback.value.status == 200
             assert playback.value.headers['cache-control'] == 'no-store'
+            expect(row.get_by_label('Camera video preview')).to_be_visible()
             page.wait_for_function("document.querySelector('video')?.readyState >= 2")
             page.get_by_role('button', name='Sign out').click()
             expect(page.locator('video')).to_have_count(0)
