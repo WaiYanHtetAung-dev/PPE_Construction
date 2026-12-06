@@ -247,7 +247,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = navigation[activePage].title + " | SiteGuard";
+    document.title = navigation[activePage].title + " | PPE-DETECTION";
   }, [activePage]);
 
   useEffect(() => {
@@ -454,7 +454,7 @@ export default function App() {
         <span className="boot-mark">
           <HardHat size={26} />
         </span>
-        Loading SiteGuard…
+        Loading PPE-DETECTION…
       </div>
     );
   }
@@ -469,7 +469,7 @@ export default function App() {
             </span>
             <span>
               <strong>
-                SiteGuard<span>.</span>
+                PPE-DETECTION<span>.</span>
               </strong>
               <small>SAFETY OPERATIONS</small>
             </span>
@@ -645,7 +645,7 @@ export default function App() {
             </span>
             <span>
               <strong>
-                SiteGuard<span>.</span>
+                PPE-DETECTION<span>.</span>
               </strong>
               <small>SAFETY OPERATIONS</small>
             </span>
