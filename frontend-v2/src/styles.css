@@ -26,7 +26,7 @@ small { font-size: .8125rem; }
 .sidebar { width: var(--sidebar-width); position: fixed; inset: 0 auto 0 0; display: flex; flex-direction: column; gap: 26px; background: var(--sidebar); color: #eef3fa; padding: 25px 16px 17px; overflow: auto; z-index: 5; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px; }
 .brand-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; background: #ef7831; color: #111b2d; }
-.brand strong { display: block; font-size: 1.4rem; letter-spacing: -.05em; line-height: 1.05; }
+.brand strong { display: block; font-size: 1.05rem; letter-spacing: -.03em; line-height: 1.1; }
 .brand strong span { color: #f88b4d; }
 .brand small { color: #aab8ce; font-size: .75rem; letter-spacing: .09em; font-weight: 650; }
 .site-summary { display: flex; gap: 9px; align-items: center; padding: 10px; border: 1px solid #2d3a50; background: #1b273b; border-radius: 9px; }
