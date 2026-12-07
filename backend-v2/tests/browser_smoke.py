@@ -127,6 +127,9 @@ def test_same_origin_session_and_data(smoke_origin, admin_account):
             'role': 'viewer',
         })
         assert created.status == 201 and created.json()['role'] == 'viewer'
+        audit = page.request.get(f'{smoke_origin}{prefix}/audit-logs', headers=auth)
+        assert audit.status == 200
+        assert {'user.create.viewer'} <= {item['action'] for item in audit.json()['items']}
 
         expect(sign_in_heading).to_have_count(0)
         expect(page.get_by_text('Smoke Test Site', exact=True).first).to_be_visible()
@@ -224,6 +227,11 @@ def test_viewer_has_read_only_navigation(smoke_origin, admin_account):
         page.evaluate("location.hash = 'models'")
         expect(page.get_by_role('heading', name='Safety overview')).to_be_visible()
 
+        page.evaluate("location.hash = 'users'")
+        expect(page.get_by_role('heading', name='Safety overview')).to_be_visible()
+        expect(page.get_by_role('alert')).to_have_text(
+            'Admin access is required for this section.')
+
         page.get_by_role('link', name='PPE Incidents').click()
         expect(page.get_by_role('heading', name='PPE incidents')).to_be_visible()
         expect(page.get_by_text('smoke-violation', exact=True).first).to_be_visible()
@@ -253,3 +261,50 @@ def test_session_expiry_clears_dashboard_without_an_api_error(smoke_origin, admi
         expect(camera).to_have_count(0)
         expect(page.get_by_text('smoke-violation', exact=True)).to_have_count(0)
         expect(page.get_by_label('Password')).to_have_value('')
+
+
+def test_admin_manages_accounts_and_reviews_audit(smoke_origin, admin_account):
+    account = 'managed@example.com'
+    with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
+        page = browser.new_page()
+        sign_in(page, smoke_origin, admin_account['email'], admin_account['password'])
+
+        page.get_by_role('link', name='Users & Permissions').click()
+        expect(page.get_by_role('heading', name='Users and permissions')).to_be_visible()
+
+        page.get_by_label('Email', exact=True).fill(account)
+        page.get_by_label('Temporary password').fill('managed-password-123')
+        page.locator('form select').select_option('viewer')
+        with page.expect_response(
+            lambda response: response.url.endswith('/users')
+            and response.request.method == 'POST'
+        ) as created:
+            page.get_by_role('button', name='Create account').click()
+        assert created.value.status == 201
+
+        row = page.get_by_role('row').filter(has_text=account)
+        expect(row).to_be_visible()
+        role_select = row.get_by_label(f'Role for {account}')
+        expect(role_select).to_have_value('viewer')
+
+        with page.expect_response(
+            lambda response: '/users/' in response.url
+            and response.request.method == 'PATCH'
+        ) as updated:
+            role_select.select_option('operator')
+        assert updated.value.status == 200
+        expect(role_select).to_have_value('operator')
+
+        with page.expect_response(
+            lambda response: '/users/' in response.url
+            and response.request.method == 'PATCH'
+        ) as disabled:
+            row.get_by_role('button', name='Disable').click()
+        assert disabled.value.status == 200
+        expect(row.get_by_text('Disabled', exact=True)).to_be_visible()
+
+        page.get_by_role('link', name='Audit Log').click()
+        expect(page.get_by_role('heading', name='Audit log', level=1)).to_be_visible()
+        expect(page.get_by_text('user.create.viewer', exact=True).first).to_be_visible()
+        expect(page.get_by_text('user.update.operator', exact=True).first).to_be_visible()
+        expect(page.get_by_text(admin_account['email'], exact=True).first).to_be_visible()

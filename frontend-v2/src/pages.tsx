@@ -8,8 +8,9 @@ import {
   ShieldCheck,
   Video,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { api, ApiError } from "./api";
 import CameraMediaPreview from "./CameraMediaPreview";
 import {
   Badge,
@@ -21,6 +22,7 @@ import {
   dateLabel,
 } from "./components";
 import type {
+  AuditPage as AuditPageData,
   Camera,
   Incident,
   Member,
@@ -825,5 +827,107 @@ export function UsersPage({
         </form>
       </section>
     </div>
+  );
+}
+
+export function AuditPage({
+  organizationId,
+  token,
+  expireSession,
+}: {
+  organizationId: string;
+  token: string;
+  expireSession: () => void;
+}) {
+  const [data, setData] = useState<AuditPageData>();
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [attempt, retry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    api
+      .auditLogs(organizationId, token, controller.signal)
+      .then((result) => {
+        setData(result);
+        setError("");
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          expireSession();
+          return;
+        }
+        setError(
+          cause instanceof ApiError ? cause.message : "Could not load the audit log.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [organizationId, token, expireSession, attempt]);
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Audit log</h2>
+          <p>
+            {data ? `${data.total} recorded actions` : "Account and incident changes"}
+          </p>
+        </div>
+        <button
+          className="button"
+          type="button"
+          disabled={loading}
+          onClick={() => retry((value) => value + 1)}
+        >
+          Refresh
+        </button>
+      </div>
+      {error && (
+        <p className="notice error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Audit log entries">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Actor</th>
+              <th scope="col">Action</th>
+              <th scope="col">Target</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data?.items.map((entry) => (
+              <tr key={entry.id}>
+                <td>{new Date(entry.created_at).toLocaleString()}</td>
+                <td>{entry.actor_email ?? "System"}</td>
+                <td>
+                  <code>{entry.action}</code>
+                </td>
+                <td>
+                  {entry.target_type} · {entry.target_id.slice(0, 8)}
+                </td>
+              </tr>
+            ))}
+            {!loading && data && !data.items.length && (
+              <tr>
+                <td colSpan={4} className="empty">No recorded actions yet.</td>
+              </tr>
+            )}
+            {loading && !data && (
+              <tr>
+                <td colSpan={4} className="empty">Loading audit log…</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

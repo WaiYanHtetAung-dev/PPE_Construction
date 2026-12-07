@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api import (
+    audit,
     auth,
     camera_media,
     camera_models,
@@ -53,3 +54,4 @@ app.include_router(model_catalog.router, prefix='/api/v1')
 app.include_router(camera_models.router, prefix='/api/v1')
 app.include_router(camera_media.router, prefix='/api/v1')
 app.include_router(users.router, prefix='/api/v1')
+app.include_router(audit.router, prefix='/api/v1')

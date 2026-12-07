@@ -53,6 +53,22 @@ class MemberOutput(BaseModel):
     created_at: datetime
 
 
+class AuditLogOutput(BaseModel):
+    id: str
+    action: str
+    target_type: str
+    target_id: str
+    actor_email: EmailStr | None = None
+    created_at: datetime
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLogOutput]
+    total: int
+    limit: int
+    offset: int
+
+
 class SiteInput(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=2000)

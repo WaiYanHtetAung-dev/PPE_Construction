@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Radio,
+  ScrollText,
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
@@ -23,6 +24,7 @@ import { api, ApiError } from "./api";
 import CameraMediaPreview from "./CameraMediaPreview";
 import { Badge, dateLabel, Dialog, ModelAssignmentDialog } from "./components";
 import {
+  AuditPage,
   IncidentsPage,
   LivePage,
   ModelsPage,
@@ -55,6 +57,7 @@ const navigation = {
   reports: { label: "Reports", title: "Safety reports", icon: FileBarChart2 },
   models: { label: "Model Management", title: "Model management", icon: Layers3 },
   users: { label: "Users & Permissions", title: "Users and permissions", icon: Users },
+  audit: { label: "Audit Log", title: "Audit log", icon: ScrollText },
   settings: { label: "Settings", title: "Settings", icon: SettingsIcon },
 };
 
@@ -178,9 +181,12 @@ export default function App() {
       .toLowerCase() as Role;
   const isAdmin = role === "admin";
   const activePage: Page =
-    !isAdmin && (page === "models" || page === "users") ? "overview" : page;
+    !isAdmin && (page === "models" || page === "users" || page === "audit")
+      ? "overview"
+      : page;
   const visibleRoutes = routes.filter(
-    (route) => isAdmin || (route !== "models" && route !== "users"),
+    (route) =>
+      isAdmin || (route !== "models" && route !== "users" && route !== "audit"),
   );
 
   const expireSession = useCallback(() => {
@@ -251,7 +257,7 @@ export default function App() {
   }, [activePage]);
 
   useEffect(() => {
-    if (isAdmin || (page !== "users" && page !== "models")) return;
+    if (isAdmin || (page !== "users" && page !== "models" && page !== "audit")) return;
     setNotice({ error: true, message: "Admin access is required for this section." });
     location.hash = "overview";
   }, [page, isAdmin]);
@@ -851,7 +857,7 @@ export default function App() {
                   data={data}
                   update={updateIncident}
                   busy={busy}
-                  canOperate={isAdmin}
+                  canOperate={role !== "viewer"}
                 />
               )}
               {activePage === "reports" && (
@@ -865,6 +871,13 @@ export default function App() {
                   busy={busy}
                   onCreate={createMember}
                   onUpdate={updateMember}
+                />
+              )}
+              {activePage === "audit" && isAdmin && organizationId && token && (
+                <AuditPage
+                  organizationId={organizationId}
+                  token={token}
+                  expireSession={expireSession}
                 />
               )}
               {activePage === "settings" && (

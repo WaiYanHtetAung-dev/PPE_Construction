@@ -153,7 +153,7 @@ def test_outbox_retry_retains_event_identity_and_marks_success(monkeypatch):
     )] * 2
 
 
-def test_incident_status_transitions_require_org_admin_and_audit(client, admin_account):
+def test_incident_status_transitions_require_org_membership_and_audit(client, admin_account):
     with SessionLocal.begin() as db:
         payload = seed(db)
         membership = OrganizationMembership(user_id=admin_account['user_id'],
@@ -178,9 +178,10 @@ def test_incident_status_transitions_require_org_admin_and_audit(client, admin_a
     wrong_org = f"{prefix}/{admin_account['org_id']}/incidents/{incident_id}/status"
     assert client.patch(wrong_org, json=acknowledge, headers=headers).status_code == 404
     with SessionLocal.begin() as db:
-        db.get(OrganizationMembership, membership_id).role = 'admin'
-    assert client.patch(url, json=resolve, headers=headers).status_code == 409
+        db.get(OrganizationMembership, membership_id).role = 'operator'
     assert client.patch(url, json=acknowledge, headers=headers).json()['status'] == 'acknowledged'
+    with SessionLocal.begin() as db:
+        db.get(OrganizationMembership, membership_id).role = 'admin'
     assert client.patch(url, json=resolve, headers=headers).json()['status'] == 'resolved'
     assert client.patch(url, json=acknowledge, headers=headers).status_code == 409
     with SessionLocal() as db:

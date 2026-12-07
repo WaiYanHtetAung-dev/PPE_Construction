@@ -8,7 +8,7 @@ Versioning: `/api/v1` is stable. OpenAPI schema at `/openapi.json` and Swagger a
 |---|---|---|---|
 | GET | `/health/live` | public | implemented |
 | GET | `/health/ready` | public | implemented; DB probe |
-| POST | `/api/v1/auth/login` | public | implemented |
+| POST | `/api/v1/auth/login` | public | implemented; repeated failures return 429 with `Retry-After` |
 | POST | `/api/v1/auth/logout` | logged-in | implemented |
 | GET | `/api/v1/auth/me` | logged-in | implemented |
 | GET | `/api/v1/organizations/{org_id}/sites` | member | implemented |
@@ -26,7 +26,11 @@ Versioning: `/api/v1` is stable. OpenAPI schema at `/openapi.json` and Swagger a
 | GET | `/api/v1/organizations/{org_id}/cameras/{camera_id}/model/history` | admin | implemented |
 | POST | `/internal/v1/inference-results` | mTLS/service identity | planned, NOT public |
 | GET | `/api/v1/organizations/{org_id}/incidents/{incident_id}` | member | planned |
-| POST | `/api/v1/organizations/{org_id}/incidents/{incident_id}/ack` | operator/admin | planned |
+| PATCH | `/api/v1/organizations/{org_id}/incidents/{incident_id}/status` | operator/admin | implemented; `{status: acknowledged\|resolved}` |
+| GET | `/api/v1/organizations/{org_id}/users` | admin | implemented; includes disabled accounts |
+| POST | `/api/v1/organizations/{org_id}/users` | admin | implemented; password 12–128 characters |
+| PATCH | `/api/v1/organizations/{org_id}/users/{member_id}` | admin | implemented; role and `is_active`; self-demotion and last-admin guards |
+| GET | `/api/v1/organizations/{org_id}/audit-logs?limit=50&offset=0` | admin | implemented; newest first |
 
 ## Example
 

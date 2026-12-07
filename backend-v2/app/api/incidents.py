@@ -45,7 +45,7 @@ def transition_incident(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    require_org_role(db, user, organization_id, admin=True)
+    require_org_role(db, user, organization_id, roles=('admin', 'operator'))
     condition = (Incident.organization_id == organization_id, Incident.id == str(incident_id))
     expected = 'open' if body.status == 'acknowledged' else 'acknowledged'
     incident = db.scalar(update(Incident).where(*condition, Incident.status == expected)

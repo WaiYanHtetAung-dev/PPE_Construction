@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     enable_api_docs: bool = False
     cors_origins: list[str] = Field(default_factory=list)
     session_ttl_hours: int = Field(default=12, ge=1, le=168)
+    login_max_failures: int = Field(default=5, ge=1, le=100)
+    login_failure_window_seconds: int = Field(default=300, ge=1, le=86400)
     model_artifact_namespace: str = ''
     media_gateway_origin: str = ''
     media_gateway_token_file: str = ''

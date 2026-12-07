@@ -94,6 +94,22 @@ export type Member = {
   created_at: string;
 };
 
+export type AuditEntry = {
+  id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  actor_email: string | null;
+  created_at: string;
+};
+
+export type AuditPage = {
+  items: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type CameraStatus = "Online" | "Offline" | "Maintenance";
 
 export type Camera = {

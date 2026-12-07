@@ -1,5 +1,6 @@
 import type {
   Assignment,
+  AuditPage,
   CameraRecord,
   IncidentPage,
   IncidentRecord,
@@ -136,6 +137,13 @@ export const api = {
 
   members(organizationId: string, token: string, signal?: AbortSignal) {
     return request<Member[]>(`${orgPath(organizationId)}/users`, { token, signal });
+  },
+
+  auditLogs(organizationId: string, token: string, signal?: AbortSignal) {
+    return request<AuditPage>(`${orgPath(organizationId)}/audit-logs?limit=100&offset=0`, {
+      token,
+      signal,
+    });
   },
 
   createMember(

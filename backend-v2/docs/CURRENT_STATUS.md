@@ -1,6 +1,15 @@
 # CURRENT_STATUS — PPE Construction V2
 
-**Updated** 2026-11-19
+**Updated** 2026-12-07
+
+## Account management, audit log and sign-in throttling
+
+- Admin-only `GET/POST/PATCH /organizations/{org_id}/users` create and maintain accounts. Roles are `admin`, `operator` (read-only except incident transitions) and `viewer` (read-only). Self-demotion, self-disable and last-active-admin removal are rejected.
+- Admin-only `GET /organizations/{org_id}/audit-logs` lists account and incident audit entries, newest first, and the dashboard renders them under **Audit Log**.
+- Operators can acknowledge and resolve incidents; viewers receive `404` for transitions.
+- `POST /auth/login` throttles repeated failures per client and email (`429` + `Retry-After`). The tracker is in-process, so multi-worker deployments need a shared store later.
+- User-management and audit tests run on SQLite; PostgreSQL verification still requires a running Docker engine.
+
 
 **Active phase** Phase 2.6-C readiness checks implemented. Real exporter preflight, export and parity are blocked by unavailable approved inputs.
 
