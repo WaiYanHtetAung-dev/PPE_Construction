@@ -1,6 +1,6 @@
 # Phase 4 — RTSP ingest, frame sampling, camera health and AI integration
 
-**Status:** Synthetic MP4 decoding, bounded sampling and authenticated inference v1 dispatch implemented. Live RTSP, camera health and service orchestration remain planned.
+**Status:** Synthetic MP4 decoding, bounded sampling and authenticated inference v1 dispatch implemented. Direct private-LAN RTSP probing and preview bindings are implemented and unit-tested; live-camera pilot verification, camera health and service orchestration remain pending a physical camera.
 
 ## Scope and deliverables
 
@@ -53,6 +53,22 @@ On Windows, point `TEMP` and `TMP` at an ignored D: workspace directory before
 running so fixture files stay on D:. Both CI providers call the same command.
 GitLab runner execution remains **NOT TESTED**. RTSP, inference and end-to-end
 pilot acceptance with live inputs require separate tests.
+
+### Direct private-LAN RTSP camera
+
+`media_gateway.camera_probe` validates and opens a private `rtsp://` camera on
+the same network as the gateway, decodes a bounded number of frames over TCP and
+reports codec, size, frame rate and effective decode rate. It writes an optional
+JPEG snapshot and never prints the camera password. Run it with `--url-file` on
+shared hosts so the password stays out of shell history. See
+[CCTV_SETUP.md](../CCTV_SETUP.md) for the full install sequence.
+
+The preview service reads bindings from `MEDIA_BINDINGS_FILE`. Each entry is
+either a central-ingress `path` (with `MEDIA_RTSP_HOST/PORT/USER/PASSWORD_FILE`)
+or a `camera_url_file` holding a direct private-LAN URL. Public hosts are
+rejected, and the URL reaches the decoder child process over stdin so it does
+not appear in process arguments. Live-camera throughput, reconnect and health
+against a physical camera remain **NOT TESTED**.
 
 ### Synthetic media to inference v1
 

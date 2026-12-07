@@ -386,8 +386,10 @@ export function SitesPage({
         <Dialog title="Add camera" close={() => setAddingCamera(false)}>
           <form className="form" onSubmit={submitCamera}>
             <p>
-              Register the camera inventory record. The media gateway resolves the stream
-              reference to an RTSP source.
+              Register the camera inventory record. The stream reference is an
+              opaque alias such as <code>stream:north/gate-01</code>; the media
+              gateway maps that alias to the camera&apos;s real RTSP address, so
+              camera passwords never enter the dashboard.
             </p>
             <label>
               Site
@@ -402,7 +404,7 @@ export function SitesPage({
               <input name="name" required maxLength={160} pattern=".*\S.*" placeholder="e.g. North Gate" />
             </label>
             <label>
-              Stream reference
+              Stream reference (alias)
               <input
                 name="streamRef"
                 required
@@ -412,6 +414,10 @@ export function SitesPage({
                 placeholder="stream:site/camera-01"
               />
             </label>
+            <small className="muted-small">
+              Pick the matching site and keep the alias unique. An admin then adds
+              it to the gateway bindings file; see the CCTV setup guide.
+            </small>
             <label className="check">
               <input type="checkbox" name="enabled" defaultChecked /> Camera enabled
             </label>

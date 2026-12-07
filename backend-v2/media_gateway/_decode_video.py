@@ -32,10 +32,10 @@ def decode(video, *, live=False) -> None:
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--central-rtsp':
+    if sys.argv[1] in ('--central-rtsp', '--camera-rtsp'):
         endpoint = sys.stdin.buffer.read(513)
         if not 1 <= len(endpoint) <= 512:
-            raise ValueError('Invalid central decoder configuration')
+            raise ValueError('Invalid RTSP decoder configuration')
         with av.open(endpoint.decode('ascii'), format='rtsp', timeout=(3, 3),
                      options={'rtsp_transport': 'tcp', 'allowed_media_types': 'video',
                               'protocol_whitelist': 'tcp,rtp'}) as video:

@@ -49,8 +49,9 @@ context. Use a project name and credentials generated on that host.
 ## Real-camera pilot gate
 
 Approve the site and camera scope under [ADR-006](ADR-006-OUTBOUND-MEDIA.md)
-and record authorization to use the camera and model. Use the site-local
-publisher to read private RTSP and establish outbound authenticated, encrypted
+and record authorization to use the camera and model. Follow
+[CCTV_SETUP.md](CCTV_SETUP.md) for the install, probe and bindings sequence.
+Use the site-local publisher to read private RTSP and establish outbound authenticated, encrypted
 SRT to central MediaMTX. Keep central-to-camera routing and inbound router
 forwarding disabled. Provision a dedicated publisher identity for the
 approved stream path and store credentials at the site or in the relevant

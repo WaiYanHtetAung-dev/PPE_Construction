@@ -110,6 +110,7 @@ No RTSP URL or camera password is accepted in `stream_ref`. Keep API host on `12
 - [System boundaries](docs/ARCHITECTURE.md) — control vs media/data plane, trust zones.
 - [Security and unresolved decisions](docs/SECURITY_AND_RISKS.md).
 - [V1 → V2 mapping](docs/V1_MIGRATION_NOTES.md).
+- [CCTV install and configuration](docs/CCTV_SETUP.md) — real RTSP camera probe, bindings and verification.
 
 ## Planned work / phase gate
 
