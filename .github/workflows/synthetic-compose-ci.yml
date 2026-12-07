@@ -1,0 +1,165 @@
+name: Disposable Integrated Compose
+on:
+  pull_request:
+    paths: ['backend-v2/**', 'frontend-v2/**', '.github/workflows/synthetic-compose-ci.yml']
+  push:
+    branches: ['feature/**', 'fix/**', 'main']
+    paths: ['backend-v2/**', 'frontend-v2/**', '.github/workflows/synthetic-compose-ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend-v2
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend-v2/requirements*.txt
+      - name: Package and extract the exact staging candidate
+        run: |
+          output="$RUNNER_TEMP/ppe-staging-artifact"
+          python scripts/build_staging_bundle.py --commit "$GITHUB_SHA" --output-dir "$output"
+          (
+            cd "$output"
+            sha256sum --check "ppe-v2-staging-$GITHUB_SHA.tar.gz.sha256"
+          )
+          mkdir "$RUNNER_TEMP/ppe-staging-source"
+          tar -xzf "$output/ppe-v2-staging-$GITHUB_SHA.tar.gz" -C "$RUNNER_TEMP/ppe-staging-source"
+      - name: Start isolated migrated Compose project
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          python scripts/create_synthetic_environment.py "$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$RUNNER_TEMP/.env.synthetic-stack"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up --build --wait --wait-timeout 90
+          binding="$("${compose[@]}" port frontend 8080)"
+          [[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          printf 'LAB_ORIGIN=http://%s\n' "$binding" >> "$GITHUB_ENV"
+      - name: Exercise real dashboard and tenant authorization
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          python -m pip install -r requirements-browser-smoke.txt
+          python -m playwright install --with-deps chromium
+          python -m tests.synthetic_compose_browser --origin "$LAB_ORIGIN" --env-file "$RUNNER_TEMP/.env.synthetic-stack"
+      - name: Verify outbound publication, camera disconnect and recovery
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$file"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
+          probe=(python -m tests.synthetic_compose_browser --origin "$LAB_ORIGIN" --env-file "$file")
+          "${probe[@]}" --media-state online
+          "${compose[@]}" exec -T synthetic-site python -m tests.synthetic_compose_media check-uplink
+          "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_ai probe
+          "${compose[@]}" stop --timeout 10 synthetic-site
+          "${probe[@]}" --media-state offline
+          "${compose[@]}" start synthetic-site
+          "${probe[@]}" --media-state online
+          "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_ai probe --record-synthetic-incident
+          "${probe[@]}" --expect-probe-incident
+          "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_outbox
+      - name: Verify browser model switching and inference rollback
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$file"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml)
+          browser=(python -m tests.synthetic_compose_browser --origin "$LAB_ORIGIN" --env-file "$file")
+          for version in 2 1; do
+            "${browser[@]}" --switch-model "$version"
+            "${compose[@]}" exec -T ai-control python -m tests.synthetic_compose_ai probe --expect-model-version "$version"
+          done
+      - name: Check persisted incident audit and restricted database role
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          result="$(docker compose --env-file "$RUNNER_TEMP/.env.synthetic-stack" -f compose.synthetic.yaml \
+            exec -T postgres psql --no-psqlrc --no-password -U ppe_lab_owner -d ppe_lab -Atq -v ON_ERROR_STOP=1 <<'SQL'
+          SELECT string_agg(a.action, ',' ORDER BY a.action)
+            FROM audit_logs a JOIN incidents i ON i.id = a.target_id AND i.organization_id = a.organization_id
+            WHERE a.actor_user_id = '8b351059-d530-49d9-8b85-8bac94f01c01'
+              AND a.target_type = 'incident' AND i.status = 'resolved';
+          SELECT NOT has_table_privilege('ppe_lab_api', 'incidents', 'INSERT')
+             AND NOT has_table_privilege('ppe_lab_api', 'audit_logs', 'UPDATE')
+             AND NOT has_table_privilege('ppe_lab_api', 'audit_logs', 'DELETE');
+          SELECT count(*) = 1 AND bool_and(o.attempts = 2 AND o.published_at IS NOT NULL AND o.retry_at IS NULL)
+            FROM incident_outbox o JOIN incidents i ON i.id = o.incident_id
+            WHERE i.violation_type = 'synthetic_onnx_probe'
+              AND i.organization_id = '8b351059-d530-49d9-8b85-8bac94f01c02';
+          SQL
+          )"
+          [[ "$result" == $'incident.acknowledged,incident.resolved\nt\nt' ]]
+          echo 'PPE_COMPOSE_DB: status audit, restricted runtime role and one acknowledged outbox event passed'
+      - name: Verify the TLS edge and same-origin API
+        env:
+          PPE_LAB_LAN_IP: 127.0.0.1
+        run: |
+          cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          compose=(docker compose --env-file "$file"
+            -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
+            -f compose.synthetic.lan-https.yaml)
+          "${compose[@]}" up --detach --no-deps lan-https
+          [[ "$("${compose[@]}" port lan-https 8443)" == '127.0.0.1:8443' ]]
+
+          origin='https://127.0.0.1:8443'
+          root="$RUNNER_TEMP/ppe-lab-edge-root.crt"
+          request=(curl --noproxy '*' --silent --show-error --max-time 3)
+          ready=false
+          for attempt in {1..20}; do
+            if "${compose[@]}" exec -T lan-https cat /data/caddy/pki/authorities/local/root.crt > "$root" &&
+              "${request[@]}" --cacert "$root" --fail-with-body "$origin/health/ready"; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == true ]] || { echo 'HTTPS edge did not reach application readiness'; exit 1; }
+
+          untrusted=0
+          "${request[@]}" "$origin/health/ready" >/dev/null 2>&1 || untrusted=$?
+          [[ "$untrusted" -eq 60 ]] || { echo "Unexpected untrusted TLS exit code: $untrusted"; exit 1; }
+          trusted=("${request[@]}" --cacert "$root")
+          "${trusted[@]}" --fail --output "$RUNNER_TEMP/ppe-lab-index.html" "$origin/"
+          grep -Fq 'id="root"' "$RUNNER_TEMP/ppe-lab-index.html"
+          [[ "$("${trusted[@]}" --output /dev/null --write-out '%{http_code}' "$origin/api/v1/auth/me")" == 401 ]]
+          [[ "$("${trusted[@]}" --output /dev/null --write-out '%{http_code}' "$origin/internal/v1/cameras")" == 404 ]]
+          echo 'PPE_COMPOSE_TLS: certificate trust, same-origin API and private route boundary verified'
+      - name: Remove only this run's project and disposable volume
+        if: always()
+        env:
+          PPE_LAB_LAN_IP: 127.0.0.1
+        run: |
+          file="$RUNNER_TEMP/.env.synthetic-stack"
+          if [[ -f "$file" ]]; then
+            cd "$RUNNER_TEMP/ppe-staging-source/ppe-v2/backend-v2"
+            compose=(docker compose --env-file "$file"
+              -f compose.synthetic.yaml -f compose.synthetic.media.yaml -f compose.synthetic.ai.yaml
+              -f compose.synthetic.lan-https.yaml)
+            "${compose[@]}" ps -a
+            if [[ "${{ job.status }}" == failure ]]; then
+              "${compose[@]}" logs --tail 30 bootstrap api frontend central-media gateway-preview synthetic-site \
+                ai-fixtures ai-bind ai-control inference-worker lan-https
+            fi
+            "${compose[@]}" down --volumes
+          fi
+      - name: Upload the tested synthetic staging candidate
+        if: success() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ppe-v2-staging-${{ github.sha }}
+          path: ${{ runner.temp }}/ppe-staging-artifact/
+          if-no-files-found: error
+          retention-days: 14
