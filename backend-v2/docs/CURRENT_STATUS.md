@@ -10,6 +10,12 @@
 - `POST /auth/login` throttles repeated failures per client and email (`429` + `Retry-After`). The tracker is in-process, so multi-worker deployments need a shared store later.
 - User-management and audit tests run on SQLite; PostgreSQL verification still requires a running Docker engine.
 
+## Real CCTV camera path (pilot)
+
+- `media_gateway.camera_probe` tests an installed RTSP camera from the gateway host, decodes a bounded number of frames, reports codec/size/fps and writes a JPEG snapshot without printing the password.
+- The media gateway accepts direct-LAN camera bindings (`camera_url_file`) beside the existing central-ingress (`path`) bindings. Public hosts are rejected; the URL is passed to the decoder over stdin.
+- The dashboard stores only the opaque `stream:` alias. End-to-end verification still needs a physical camera; the sequence is in [CCTV_SETUP.md](CCTV_SETUP.md).
+
 
 **Active phase** Phase 2.6-C readiness checks implemented. Real exporter preflight, export and parity are blocked by unavailable approved inputs.
 

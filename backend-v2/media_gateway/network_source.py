@@ -3,6 +3,7 @@
 from ipaddress import IPv4Address
 from re import fullmatch
 
+from media_gateway.camera_url import validate_camera_url
 from media_gateway.video_source import decoder_process
 
 
@@ -25,3 +26,14 @@ def central_rtsp_source(host: str, port: int, path: str, username: str, password
         raise ValueError('Invalid central ingress configuration')
     uri = f'rtsp://{username}:{identifier_secret(password)}@{address}:{port}/{stream_path(path)}'
     return lambda: decoder_process('--central-rtsp', secret_url=uri)
+
+
+def direct_camera_source(url: str):
+    """Read a private LAN camera directly, for a same-network pilot gateway.
+
+    The URL is validated once here and passed to the decoder child over stdin so
+    the camera password never appears in process arguments or logs.
+    """
+    validate_camera_url(url)
+    return lambda: decoder_process('--camera-rtsp', secret_url=url)
+

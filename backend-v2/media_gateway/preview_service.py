@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from app.contracts.media_preview import MAX_PREVIEW_BYTES, CameraMediaStatus
 from inference_worker.auth import read_token, require_token
 from media_gateway.frame_queue import FrameQueue
-from media_gateway.network_source import central_rtsp_source, stream_path
+from media_gateway.network_source import central_rtsp_source, direct_camera_source, stream_path
 from media_gateway.sampler import sample_camera
 from media_gateway.site_publisher import secret_file
 from media_gateway.video_source import MAX_HEIGHT, MAX_WIDTH
@@ -187,19 +187,39 @@ def from_environment():
         raw = source.read(16385)
     if len(raw) > 16384:
         raise ValueError('Media bindings exceed the pilot limit')
-    password = secret_file(os.environ['MEDIA_RTSP_PASSWORD_FILE'])
-    host = os.environ['MEDIA_RTSP_HOST']
-    port = int(os.environ['MEDIA_RTSP_PORT'])
-    username = os.environ['MEDIA_RTSP_USER']
+    entries = json.loads(raw)
+    if not isinstance(entries, dict) or not 1 <= len(entries) <= 16:
+        raise ValueError('Configure between one and sixteen pilot streams')
     bindings = {}
-    paths = set()
-    for key, entry in json.loads(raw).items():
+    aliases = set()
+    central_paths = set()
+    central = None
+    for key, entry in entries.items():
         camera = str(UUID(key))
         alias = entry['stream_ref']
-        path = stream_path(entry['path'])
-        if camera in bindings or path in paths or not alias.startswith('stream:'):
+        if (camera in bindings or not isinstance(alias, str) or not alias.startswith('stream:')
+                or alias in aliases):
             raise ValueError('Invalid media binding')
         stream_path(alias.removeprefix('stream:'))
-        paths.add(path)
-        bindings[camera] = (alias, central_rtsp_source(host, port, path, username, password))
+        has_path = 'path' in entry
+        has_url = 'camera_url_file' in entry
+        if has_path == has_url:
+            raise ValueError('Each binding needs exactly one of path or camera_url_file')
+        if has_path:
+            path = stream_path(entry['path'])
+            if path in central_paths:
+                raise ValueError('Duplicate central ingress path')
+            central_paths.add(path)
+            if central is None:
+                central = (
+                    os.environ['MEDIA_RTSP_HOST'], int(os.environ['MEDIA_RTSP_PORT']),
+                    os.environ['MEDIA_RTSP_USER'], secret_file(os.environ['MEDIA_RTSP_PASSWORD_FILE']),
+                )
+            host, port, username, password = central
+            source = central_rtsp_source(host, port, path, username, password)
+        else:
+            source = direct_camera_source(secret_file(entry['camera_url_file']))
+        aliases.add(alias)
+        bindings[camera] = (alias, source)
     return create_preview_service(bindings, read_token(os.environ['MEDIA_GATEWAY_TOKEN_FILE']))
+
