@@ -2,6 +2,9 @@ import type {
   Assignment,
   AuditPage,
   CameraRecord,
+  DetectionState,
+  DetectorModelState,
+  DetectorSettings,
   IncidentPage,
   IncidentRecord,
   IncidentStatus,
@@ -128,10 +131,41 @@ export const api = {
     );
   },
 
+  detectorSettings(organizationId: string, token: string) {
+    return request<DetectorSettings>(`${orgPath(organizationId)}/detector-settings`, { token });
+  },
+
+  updateDetectorSettings(organizationId: string, token: string, confidence: number) {
+    return request<DetectorSettings>(`${orgPath(organizationId)}/detector-settings`, {
+      method: "PUT",
+      token,
+      body: { confidence },
+    });
+  },
+
   models(organizationId: string, token: string, signal?: AbortSignal) {
     return request<ModelPage>(`${orgPath(organizationId)}/models?limit=100&offset=0`, {
       token,
       signal,
+    });
+  },
+
+  detectorModel(organizationId: string, token: string, signal?: AbortSignal) {
+    return request<DetectorModelState>(`${orgPath(organizationId)}/detector-model`, {
+      token,
+      signal,
+    });
+  },
+
+  setDetectorModel(
+    organizationId: string,
+    token: string,
+    modelVersionId: string | null,
+  ) {
+    return request<DetectorModelState>(`${orgPath(organizationId)}/detector-model`, {
+      method: "PUT",
+      token,
+      body: { model_version_id: modelVersionId },
     });
   },
 
@@ -196,6 +230,77 @@ export const api = {
       throw new Error("Unexpected camera preview format");
     }
     return response.blob();
+  },
+
+  async mediaStream(
+    organizationId: string,
+    token: string,
+    cameraId: string,
+    signal: AbortSignal,
+  ) {
+    const path = `${orgPath(organizationId)}/cameras/${encodeURIComponent(cameraId)}/media/stream`;
+    const response = await fetch(`/api/v1${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "multipart/x-mixed-replace" },
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+    });
+    if (!response.ok) throw new ApiError(response.status);
+    const type = response.headers.get("Content-Type") ?? "";
+    if (!type.startsWith("multipart/x-mixed-replace") || !response.body) {
+      throw new Error("Unexpected camera stream format");
+    }
+    return response.body.getReader();
+  },
+
+  async mediaWebRtc(
+    organizationId: string,
+    token: string,
+    cameraId: string,
+    offer: { sdp: string; type: "offer" },
+  ) {
+    const path = `${orgPath(organizationId)}/cameras/${encodeURIComponent(cameraId)}/media/webrtc`;
+    const response = await fetch(`/api/v1${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(offer),
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) throw new ApiError(response.status);
+    const answer = (await response.json()) as { sdp?: string; type?: string };
+    if (answer.type !== "answer" || typeof answer.sdp !== "string") {
+      throw new Error("Unexpected WebRTC answer");
+    }
+    return { sdp: answer.sdp, type: "answer" as const };
+  },
+
+  detectionStatus(
+    organizationId: string,
+    token: string,
+    cameraId: string,
+    signal?: AbortSignal,
+  ) {
+    return request<DetectionState>(
+      `${orgPath(organizationId)}/detection?camera_id=${encodeURIComponent(cameraId)}`,
+      { token, signal },
+    );
+  },
+
+  startDetection(organizationId: string, token: string, cameraId: string) {
+    return request<DetectionState>(
+      `${orgPath(organizationId)}/detection/start?camera_id=${encodeURIComponent(cameraId)}`,
+      { method: "POST", token },
+    );
+  },
+
+  stopDetection(organizationId: string, token: string, cameraId: string) {
+    return request<DetectionState>(
+      `${orgPath(organizationId)}/detection/stop?camera_id=${encodeURIComponent(cameraId)}`,
+      { method: "POST", token },
+    );
   },
 
   assignment(

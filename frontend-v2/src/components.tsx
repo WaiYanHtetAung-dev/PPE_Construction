@@ -14,19 +14,24 @@ import type { FormEvent, ReactNode } from "react";
 import { api, ApiError } from "./api";
 import type { Assignment, Camera, DailyMetrics, Incident, Model, Period, SiteData } from "./types";
 
+export const parseTimestamp = (value: string) => {
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(value);
+  return new Date(hasZone || !value.includes("T") ? value : `${value}Z`);
+};
+
 export const dateLabel = (value: string, timezone = "UTC") =>
   new Intl.DateTimeFormat("en-GB", {
     month: "short",
     day: "numeric",
     timeZone: timezone,
-  }).format(new Date(value));
+  }).format(parseTimestamp(value));
 
 export const timeLabel = (value: string, timezone: string) =>
   new Intl.DateTimeFormat("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
     timeZone: timezone,
-  }).format(new Date(value));
+  }).format(parseTimestamp(value));
 
 export function Dialog({
   title,
@@ -58,6 +63,96 @@ export function Dialog({
       </div>
       {children}
     </dialog>
+  );
+}
+
+export function DetectorSettingsDialog({
+  organizationId,
+  token,
+  expireSession,
+  close,
+  onSaved,
+}: {
+  organizationId: string;
+  token: string;
+  expireSession: () => void;
+  close: () => void;
+  onSaved: (confidence: number) => void;
+}) {
+  const [confidence, setConfidence] = useState(0.35);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api
+      .detectorSettings(organizationId, token)
+      .then((settings) => {
+        if (!active) return;
+        setConfidence(settings.confidence);
+        setLoaded(true);
+      })
+      .catch((failure) => {
+        if (!active) return;
+        if (failure instanceof ApiError && failure.status === 401) {
+          expireSession();
+          return;
+        }
+        setError("Could not load the current detection setting.");
+        setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [organizationId, token, expireSession]);
+
+  const save = () => {
+    setBusy(true);
+    setError("");
+    api
+      .updateDetectorSettings(organizationId, token, confidence)
+      .then((settings) => {
+        onSaved(settings.confidence);
+        close();
+      })
+      .catch((failure) => {
+        if (failure instanceof ApiError && failure.status === 401) {
+          expireSession();
+          return;
+        }
+        setError("Could not save the detection setting.");
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Dialog title="Detection confidence" close={close}>
+      <div className="incident-detail">
+        <p className="muted-small">
+          Lower values detect smaller or more distant people but increase false
+          positives. The live worker applies the new value on its next sampled frame.
+        </p>
+        <label htmlFor="detector-confidence">Confidence threshold</label>
+        <input
+          id="detector-confidence"
+          type="range"
+          min={0.05}
+          max={0.95}
+          step={0.05}
+          value={confidence}
+          disabled={!loaded || busy}
+          onChange={(event) => setConfidence(Number(event.target.value))}
+        />
+        <output htmlFor="detector-confidence">{confidence.toFixed(2)}</output>
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <button className="button" onClick={save} disabled={!loaded || busy}>
+            Apply
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -418,7 +513,7 @@ export function IncidentTable({
               <div><dt>Incident ID</dt><dd>{selected.id}</dd></div>
               <div><dt>Site</dt><dd>{data.sites.find((site) => site.id === selected.siteId)?.name ?? "—"}</dd></div>
               <div><dt>Camera</dt><dd>{data.cameras.find((camera) => camera.id === selected.cameraId)?.name ?? "—"}</dd></div>
-              <div><dt>Detected</dt><dd>{new Date(selected.occurredAt).toLocaleString()}</dd></div>
+              <div><dt>Detected</dt><dd>{parseTimestamp(selected.occurredAt).toLocaleString()}</dd></div>
               <div><dt>Severity</dt><dd><Badge value={selected.severity} /></dd></div>
               <div><dt>Status</dt><dd><Badge value={selected.status} /></dd></div>
             </dl>

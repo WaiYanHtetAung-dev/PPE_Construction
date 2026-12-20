@@ -20,10 +20,12 @@ import {
   MetricCards,
   TrendChart,
   dateLabel,
+  parseTimestamp,
 } from "./components";
 import type {
   AuditPage as AuditPageData,
   Camera,
+  DetectorModelState,
   Incident,
   Member,
   Period,
@@ -170,37 +172,71 @@ function StatusFilter({
 
 export function LivePage({
   cameras,
-  onOpen,
-  onCheck,
+  organizationId,
+  token,
+  expireSession,
 }: {
   cameras: Camera[];
-  onOpen: (camera: Camera) => void;
-  onCheck: (camera: Camera) => void;
+  organizationId: string;
+  token: string;
+  expireSession: () => void;
 }) {
   const [status, setStatus] = useState("");
-  const rows = cameras.filter((camera) => !status || camera.status === status);
+  const [layout, setLayout] = useState<1 | 4 | 8 | 16>(4);
+  const rows = cameras
+    .filter((camera) => camera.enabled && (!status || camera.status === status));
+  const layouts: Array<1 | 4 | 8 | 16> = [1, 4, 8, 16];
+
   return (
-    <section className="panel feed-panel">
+    <section className="panel feed-panel cctv-panel">
       <div className="panel-head">
         <div>
-          <h2>Site cameras</h2>
-          <p>{cameras.filter((camera) => camera.enabled).length} cameras enabled</p>
+          <h2>Live CCTV wall</h2>
+          <p>{rows.length} connected cameras · {layout}-view layout</p>
         </div>
-        <StatusFilter value={status} change={setStatus} options={["Online", "Offline", "Maintenance"]} />
+        <div className="cctv-toolbar">
+          <div className="layout-selector" role="group" aria-label="CCTV grid layout">
+            {layouts.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={layout === value ? "is-selected" : ""}
+                aria-pressed={layout === value}
+                onClick={() => setLayout(value)}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
+          <StatusFilter value={status} change={setStatus} options={["Online", "Offline", "Maintenance"]} />
+        </div>
       </div>
       {rows.length ? (
-        <div className="feed-grid">
+        <div className={`cctv-grid cctv-grid-${layout}`}>
           {rows.map((camera) => (
-            <CameraFeed
-              key={camera.id}
-              camera={camera}
-              onOpen={() => onOpen(camera)}
-              onCheck={() => onCheck(camera)}
-            />
+            <article className="cctv-tile" key={camera.id}>
+              <div className="cctv-tile-head">
+                <div>
+                  <strong>{camera.name}</strong>
+                  <small>{camera.zone}</small>
+                </div>
+                <span className={camera.status === "Online" ? "cctv-online" : "cctv-offline"}>
+                  <i /> {camera.status}
+                </span>
+              </div>
+              <CameraMediaPreview
+                cameraId={camera.id}
+                organizationId={organizationId}
+                token={token}
+                expireSession={expireSession}
+                autoStart
+                compact
+              />
+            </article>
           ))}
         </div>
       ) : (
-        <p className="empty">No matching cameras.</p>
+        <p className="empty">No enabled cameras match this view.</p>
       )}
     </section>
   );
@@ -556,39 +592,182 @@ export function ReportsPage({
   );
 }
 
-export function ModelsPage({ data }: { data: SiteData }) {
+export function ModelsPage({
+  data,
+  organizationId,
+  token,
+  expireSession,
+}: {
+  data: SiteData;
+  organizationId: string;
+  token: string;
+  expireSession: () => void;
+}) {
+  const [state, setState] = useState<DetectorModelState | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .detectorModel(organizationId, token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        setState(next);
+        setSelected(next.model_version_id);
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && failure.status === 401) {
+          expireSession();
+          return;
+        }
+        setError("Could not load the detector model selection.");
+      });
+    return () => controller.abort();
+  }, [organizationId, token, expireSession]);
+
+  const dirty = state !== null && selected !== state.model_version_id;
+
+  function apply() {
+    if (!dirty || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    api
+      .setDetectorModel(organizationId, token, selected)
+      .then((next) => {
+        setState(next);
+        setSelected(next.model_version_id);
+        setNotice(
+          next.model_key
+            ? `Detection now uses ${next.model_key} ${next.version}.`
+            : "Detection now uses the deployment default model.",
+        );
+      })
+      .catch((failure) => {
+        if (failure instanceof ApiError && failure.status === 401) {
+          expireSession();
+          return;
+        }
+        setError(
+          failure instanceof ApiError && failure.status === 409
+            ? "That model artifact is not installed on this server."
+            : "Could not save the detector model.",
+        );
+      })
+      .finally(() => setBusy(false));
+  }
+
   return (
-    <div className="model-grid">
-      {data.models.map((model) => (
-        <article className="panel model" key={model.id}>
-          <div className="model-head">
-            <span className="metric-icon purple">
-              <Layers3 size={21} />
-            </span>
-            <Badge value={model.status} />
+    <>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Active detection model</h2>
+            <p>
+              {state?.model_key
+                ? `Workers load ${state.model_key} ${state.version} (${state.artifact}).`
+                : state?.fallback_model
+                  ? `Workers load the deployment default (${state.fallback_model}).`
+                  : "No detector artifact is configured yet."}
+            </p>
           </div>
-          <h2>{model.name}</h2>
-          <p>Version {model.version}</p>
-          <div className="model-stats">
-            <div>
-              <strong>{model.precision == null ? "—" : model.precision + "%"}</strong>
-              <small>Validation precision</small>
-            </div>
-            <div>
-              <strong>{data.cameras.filter((camera) => camera.modelId === model.id).length}</strong>
-              <small>Assigned cameras</small>
-            </div>
+          <div className="actions">
+            <button className="button primary" onClick={apply} disabled={!dirty || busy}>
+              {busy ? "Applying…" : "Save & apply"}
+            </button>
           </div>
-          <div className="tags">
-            {(model.classes.length ? model.classes : ["Verified catalog entry"]).map((label) => (
-              <span key={label}>{label}</span>
-            ))}
-          </div>
-          <p className="muted-small">Model assignments are managed from Sites &amp; Cameras.</p>
-        </article>
-      ))}
-      {!data.models.length && <p className="empty">No detection models available.</p>}
-    </div>
+        </div>
+        <p className="muted-small">
+          Saving restarts the running detection workers of this organization so
+          they pick up the new model.
+        </p>
+        <label className="model-picker">
+          <input
+            type="radio"
+            name="detector-model"
+            value=""
+            checked={selected === null}
+            disabled={busy || !state}
+            onChange={() => {
+              setSelected(null);
+              setNotice("");
+            }}
+          />
+          Deployment default
+          {state?.fallback_model ? ` (${state.fallback_model})` : ""}
+        </label>
+        {!state?.directory_configured && (
+          <p role="alert">
+            No local model directory is configured, so only the deployment
+            default model can run.
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+      </section>
+      <div className="model-grid">
+        {data.models.map((model) => {
+          const option = state?.options.find((item) => item.id === model.id);
+          const isSelected = selected === model.id;
+          const isActive = state?.model_version_id === model.id;
+          const blocked = option ? !option.installed : true;
+          return (
+            <article
+              className={`panel model ${isSelected ? "model-selected" : ""}`}
+              key={model.id}
+            >
+              <div className="model-head">
+                <span className="metric-icon purple">
+                  <Layers3 size={21} />
+                </span>
+                <Badge value={isActive ? "Active" : model.status} />
+              </div>
+              <h2>{model.name}</h2>
+              <p>Version {model.version}</p>
+              <div className="model-stats">
+                <div>
+                  <strong>{model.precision == null ? "—" : model.precision + "%"}</strong>
+                  <small>Validation precision</small>
+                </div>
+                <div>
+                  <strong>{data.cameras.filter((camera) => camera.modelId === model.id).length}</strong>
+                  <small>Assigned cameras</small>
+                </div>
+              </div>
+              <div className="tags">
+                {(option?.classes.length
+                  ? option.classes
+                  : model.classes.length
+                    ? model.classes
+                    : ["Verified catalog entry"]
+                ).map((label) => (
+                  <span key={label}>{label}</span>
+                ))}
+              </div>
+              <label className="model-picker">
+                <input
+                  type="radio"
+                  name="detector-model"
+                  value={model.id}
+                  checked={isSelected}
+                  disabled={blocked || busy || !state}
+                  onChange={() => {
+                    setSelected(model.id);
+                    setNotice("");
+                  }}
+                />
+                {blocked ? "Artifact not installed" : "Use this model"}
+              </label>
+            </article>
+          );
+        })}
+        {!data.models.length && <p className="empty">No detection models available.</p>}
+      </div>
+    </>
   );
 }
 
@@ -769,7 +948,7 @@ export function UsersPage({
                     <td>
                       <Badge value={member.is_active ? "Active" : "Disabled"} />
                     </td>
-                    <td>{new Date(member.created_at).toLocaleDateString()}</td>
+                    <td>{parseTimestamp(member.created_at).toLocaleDateString()}</td>
                     <td>
                       <button
                         type="button"
@@ -911,7 +1090,7 @@ export function AuditPage({
           <tbody>
             {data?.items.map((entry) => (
               <tr key={entry.id}>
-                <td>{new Date(entry.created_at).toLocaleString()}</td>
+                <td>{parseTimestamp(entry.created_at).toLocaleString()}</td>
                 <td>{entry.actor_email ?? "System"}</td>
                 <td>
                   <code>{entry.action}</code>

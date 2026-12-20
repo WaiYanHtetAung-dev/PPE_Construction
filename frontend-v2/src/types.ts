@@ -68,6 +68,26 @@ export type ModelPage = {
   offset: number;
 };
 
+export type DetectorModelOption = {
+  id: string;
+  model_key: string;
+  version: string;
+  artifact: string;
+  classes: string[];
+  installed: boolean;
+};
+
+export type DetectorModelState = {
+  model_version_id: string | null;
+  model_key: string | null;
+  version: string | null;
+  artifact: string | null;
+  updated_at: string | null;
+  directory_configured: boolean;
+  fallback_model: string | null;
+  options: DetectorModelOption[];
+};
+
 export type MediaState = "disabled" | "not_monitored" | "offline" | "online";
 
 export type AssignmentModel = {
@@ -84,6 +104,13 @@ export type Assignment = {
 export type MediaStatus = {
   state: MediaState;
   preview_available: boolean;
+};
+
+export type DetectionState = {
+  camera_id: string;
+  running: boolean;
+  started_at: string | null;
+  exit_code: number | null;
 };
 
 export type Member = {
@@ -159,6 +186,11 @@ export type Settings = {
   timezone: string;
   emailAlerts: boolean;
   offlineAlerts: boolean;
+};
+
+export type DetectorSettings = {
+  confidence: number;
+  updated_at: string | null;
 };
 
 export type SiteData = {

@@ -13,6 +13,8 @@ import {
   Menu,
   Radio,
   ScrollText,
+  Moon,
+  Sun,
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
@@ -22,7 +24,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
 import CameraMediaPreview from "./CameraMediaPreview";
-import { Badge, dateLabel, Dialog, ModelAssignmentDialog } from "./components";
+import { Badge, dateLabel, DetectorSettingsDialog, Dialog, ModelAssignmentDialog } from "./components";
 import {
   AuditPage,
   IncidentsPage,
@@ -66,6 +68,13 @@ const routes = Object.keys(navigation) as Page[];
 const SESSION_KEY = "siteguard.token";
 const EXPIRY_KEY = "siteguard.expires";
 const SETTINGS_KEY = "siteguard.settings";
+const THEME_KEY = "siteguard.theme";
+
+type Theme = "light" | "dark";
+
+function loadTheme(): Theme {
+  return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+}
 
 function currentPage(): Page {
   const route = location.hash.slice(1);
@@ -162,7 +171,9 @@ export default function App() {
   const [period, setPeriod] = useState<Period>(7);
   const [preview, setPreview] = useState<Camera>();
   const [modelCamera, setModelCamera] = useState<Camera>();
+  const [detectorOpen, setDetectorOpen] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [theme, setTheme] = useState<Theme>(loadTheme);
   const [notifications, setNotifications] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -255,6 +266,11 @@ export default function App() {
   useEffect(() => {
     document.title = navigation[activePage].title + " | PPE-DETECTION";
   }, [activePage]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(THEME_KEY, theme);
+  }, [theme]);
 
   useEffect(() => {
     if (isAdmin || (page !== "users" && page !== "models" && page !== "audit")) return;
@@ -596,29 +612,6 @@ export default function App() {
       "Account updated.",
     );
 
-  const checkMedia = (camera: Camera) => {
-    void api
-      .mediaStatus(organizationId!, token, camera.id)
-      .then((status) =>
-        setData(
-          (site) =>
-            site && {
-              ...site,
-              cameras: site.cameras.map((row) =>
-                row.id === camera.id ? { ...row, mediaState: status.state } : row,
-              ),
-            },
-        ),
-      )
-      .catch((error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          expireSession();
-        } else {
-          setNotice({ error: true, message: "Could not check the camera media status." });
-        }
-      });
-  };
-
   const saveSettings = (settings: Settings) => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     setData((site) => site && { ...site, settings });
@@ -720,6 +713,15 @@ export default function App() {
           <span className="sidebar-role">
             <Badge value={role} />
           </span>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
         </div>
       </aside>
       {showMenu && (
@@ -794,6 +796,11 @@ export default function App() {
               >
                 Refresh data
               </button>
+              {isAdmin && organizationId && token && (
+                <button className="button" onClick={() => setDetectorOpen(true)} disabled={busy}>
+                  Detection confidence
+                </button>
+              )}
             </div>
           </div>
           {loadError && (
@@ -835,8 +842,13 @@ export default function App() {
                   setPeriod={setPeriod}
                 />
               )}
-              {activePage === "live" && (
-                <LivePage cameras={data.cameras} onOpen={setPreview} onCheck={checkMedia} />
+              {activePage === "live" && organizationId && token && (
+                <LivePage
+                  cameras={data.cameras}
+                  organizationId={organizationId}
+                  token={token}
+                  expireSession={expireSession}
+                />
               )}
               {activePage === "cameras" && organizationId && (
                 <SitesPage
@@ -863,7 +875,14 @@ export default function App() {
               {activePage === "reports" && (
                 <ReportsPage data={data} period={period} setPeriod={setPeriod} />
               )}
-              {activePage === "models" && isAdmin && <ModelsPage data={data} />}
+              {activePage === "models" && isAdmin && organizationId && token && (
+                <ModelsPage
+                  data={data}
+                  organizationId={organizationId}
+                  token={token}
+                  expireSession={expireSession}
+                />
+              )}
               {activePage === "users" && isAdmin && (
                 <UsersPage
                   members={data.members}
@@ -914,6 +933,17 @@ export default function App() {
           models={data?.models ?? []}
           close={() => setModelCamera(undefined)}
           onSaved={() => setNotice({ message: "Model assignment saved." })}
+        />
+      )}
+      {detectorOpen && organizationId && token && (
+        <DetectorSettingsDialog
+          organizationId={organizationId}
+          token={token}
+          expireSession={expireSession}
+          close={() => setDetectorOpen(false)}
+          onSaved={(confidence) =>
+            setNotice({ message: `Detection confidence set to ${confidence.toFixed(2)}.` })
+          }
         />
       )}
       {notifications && (
