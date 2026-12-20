@@ -80,6 +80,26 @@ def test_actual_onnx_runtime_class_mapping_coordinates_and_nms():
         assert runtime.infer(model, frame, req) == []
 
 
+def test_preprocess_letterbox_matches_reference_cv2():
+    cv2 = pytest.importorskip('cv2')
+    from inference_worker.onnx_cpu import SIZE, preprocess
+
+    frame, req = frame_and_request()
+    tensor, gain, left, top = preprocess(frame, req.frame)
+
+    source = cv2.imdecode(np.frombuffer(frame, dtype=np.uint8), cv2.IMREAD_COLOR)
+    scaled = cv2.resize(source, (640, 320), interpolation=cv2.INTER_LINEAR)
+    canvas = np.full((SIZE, SIZE, 3), 114, dtype=np.uint8)
+    canvas[160:480, 0:640] = scaled
+    reference = np.ascontiguousarray(
+        canvas[:, :, ::-1].transpose(2, 0, 1)[None], dtype=np.float32,
+    ) / 255
+
+    assert tensor.shape == (1, 3, SIZE, SIZE)
+    assert (gain, left, top) == (1.0, 0, 160)
+    assert np.array_equal(tensor, reference)
+
+
 def test_adapter_rejects_corrupt_images_and_unsupported_artifacts():
     runtime = CpuRuntime()
     frame, req = frame_and_request()
@@ -104,6 +124,16 @@ def test_adapter_rejects_corrupt_images_and_unsupported_artifacts():
         req.frame.width = 32
         with pytest.raises(ValueError, match='dimensions'):
             runtime.infer(model, frame, req)
+        req.frame.width = 640
+        jpeg_labeled = req.model_copy(update={
+            'frame': req.frame.model_copy(update={'content_type': 'image/jpeg'}),
+        })
+        with pytest.raises(ValueError, match='format'):
+            runtime.infer(model, frame, jpeg_labeled)
+        with pytest.raises(ValueError, match='pixel'):
+            runtime.infer(model, frame, req.model_copy(update={
+                'frame': req.frame.model_copy(update={'width': 8192, 'height': 8192}),
+            }))
 
 
 @LINUX

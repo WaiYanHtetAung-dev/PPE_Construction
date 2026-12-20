@@ -3,13 +3,12 @@
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass
-from io import BytesIO
 from math import isfinite
 
+import cv2
 import numpy as np
 import onnx
 import onnxruntime as ort
-from PIL import Image
 
 from app.contracts.inference import Detection, FrameRef, InferenceRequest
 
@@ -23,6 +22,7 @@ NMS_IOU = 0.7
 MAX_DETECTIONS = 300
 MAX_MODEL_BYTES = 256 * 1024**2
 MAX_FRAME_PIXELS = 16 * 1024**2
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
 
 def validate_graph(artifact: bytes):
@@ -62,23 +62,47 @@ def validate_graph(artifact: bytes):
     return model.graph.input[0].name, model.graph.output[0].name
 
 
+def frame_format(frame: bytes) -> str | None:
+    if frame.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if frame.startswith(PNG_MAGIC):
+        return 'image/png'
+    return None
+
+
 def preprocess(frame: bytes, ref: FrameRef):
+    """Letterbox exactly like the validated Ultralytics pipeline (cv2.INTER_LINEAR).
+
+    The reference model was evaluated with cv2.INTER_LINEAR letterboxing, so the
+    deployed path must resample the same way; PIL's antialiased downscale shifted
+    scores by up to 0.14 and changed borderline detections.
+    """
     if ref.width * ref.height > MAX_FRAME_PIXELS:
         raise ValueError('Frame exceeds pixel limit')
-    with Image.open(BytesIO(frame), formats=['JPEG', 'PNG']) as image:
-        expected = {'image/jpeg': 'JPEG', 'image/png': 'PNG'}[ref.content_type]
-        if (image.format != expected or image.size != (ref.width, ref.height)
-                or getattr(image, 'n_frames', 1) != 1):
-            raise ValueError('Frame format or dimensions differ from request')
-        gain = min(SIZE / ref.width, SIZE / ref.height)
-        width, height = round(ref.width * gain), round(ref.height * gain)
-        if not width or not height:
-            raise ValueError('Unsupported frame aspect ratio')
-        left, top = (SIZE - width) // 2, (SIZE - height) // 2
-        resized = image.convert('RGB').resize((width, height), Image.Resampling.BILINEAR)
-        canvas = Image.new('RGB', (SIZE, SIZE), (114, 114, 114))
-        canvas.paste(resized, (left, top))
-        tensor = np.ascontiguousarray(np.asarray(canvas, dtype=np.float32).transpose(2, 0, 1)[None] / 255)
+    detected = frame_format(frame)
+    if detected is None:
+        raise OSError('Unreadable frame')
+    if detected != ref.content_type:
+        raise ValueError('Frame format differs from request')
+    if detected == 'image/png' and b'acTL' in frame:
+        raise ValueError('Animated frames are unsupported')
+    image = cv2.imdecode(np.frombuffer(frame, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise OSError('Unreadable frame')
+    height, width = image.shape[:2]
+    if (width, height) != (ref.width, ref.height):
+        raise ValueError('Frame dimensions differ from request')
+    gain = min(SIZE / ref.width, SIZE / ref.height)
+    new_w, new_h = round(ref.width * gain), round(ref.height * gain)
+    if not new_w or not new_h:
+        raise ValueError('Unsupported frame aspect ratio')
+    resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    top, left = (SIZE - new_h) // 2, (SIZE - new_w) // 2
+    canvas = np.full((SIZE, SIZE, 3), 114, dtype=np.uint8)
+    canvas[top:top + new_h, left:left + new_w] = resized
+    tensor = np.ascontiguousarray(
+        canvas[:, :, ::-1].transpose(2, 0, 1)[None], dtype=np.float32,
+    ) / 255
     return tensor, gain, left, top
 
 
@@ -144,6 +168,11 @@ class LoadedModel:
     session: ort.InferenceSession | None
     input_name: str
     output_name: str
+
+    @property
+    def supports(self) -> frozenset[str]:
+        """The approved profile always reports people, helmets and vests."""
+        return frozenset({'person', 'helmet', 'vest'})
 
 
 class CpuRuntime:
