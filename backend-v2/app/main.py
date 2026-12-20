@@ -7,6 +7,9 @@ from app.api import (
     auth,
     camera_media,
     camera_models,
+    detection_control,
+    detector_model,
+    detector_settings,
     incidents,
     model_catalog,
     platform_models,
@@ -49,6 +52,9 @@ def readiness():
 app.include_router(auth.router, prefix='/api/v1')
 app.include_router(sites.router, prefix='/api/v1')
 app.include_router(incidents.router, prefix='/api/v1')
+app.include_router(detector_settings.router, prefix='/api/v1')
+app.include_router(detector_model.router, prefix='/api/v1')
+app.include_router(detection_control.router, prefix='/api/v1')
 app.include_router(platform_models.router, prefix='/api/v1')
 app.include_router(model_catalog.router, prefix='/api/v1')
 app.include_router(camera_models.router, prefix='/api/v1')

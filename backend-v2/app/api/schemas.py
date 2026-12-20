@@ -1,10 +1,24 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
-class FromOrm(BaseModel):
+def as_utc(value: datetime) -> datetime:
+    """SQLite stores naive timestamps; every API timestamp is UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+class UtcTimestamps(BaseModel):
+    @field_validator('*', mode='after')
+    @classmethod
+    def _mark_timestamps_utc(cls, value):
+        return as_utc(value) if isinstance(value, datetime) else value
+
+
+class FromOrm(UtcTimestamps):
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -13,7 +27,7 @@ class LoginInput(BaseModel):
     password: str
 
 
-class TokenOutput(BaseModel):
+class TokenOutput(UtcTimestamps):
     access_token: str
     token_type: str = 'bearer'
     expires_at: datetime
@@ -45,7 +59,7 @@ class UserUpdateInput(BaseModel):
     is_active: bool | None = None
 
 
-class MemberOutput(BaseModel):
+class MemberOutput(UtcTimestamps):
     id: str
     email: EmailStr
     role: str
@@ -53,7 +67,7 @@ class MemberOutput(BaseModel):
     created_at: datetime
 
 
-class AuditLogOutput(BaseModel):
+class AuditLogOutput(UtcTimestamps):
     id: str
     action: str
     target_type: str

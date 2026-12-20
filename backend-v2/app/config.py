@@ -41,6 +41,21 @@ class Settings(BaseSettings):
     model_artifact_namespace: str = ''
     media_gateway_origin: str = ''
     media_gateway_token_file: str = ''
+    media_webrtc_whep_url: str = ''
+    detection_source: str = 'rtsp'
+    detection_gateway_origin: str = ''
+    detection_gateway_token_file: str = ''
+    detector_settings_file: str = 'detector-settings.json'
+    detection_enabled: bool = False
+    detection_python: str = ''
+    detection_camera_url_file: str = ''
+    detection_model_path: str = ''
+    detection_model_dir: str = ''
+    detection_ingest_url: str = ''
+    detection_ingest_token_file: str = ''
+    detection_evidence_dir: str = ''
+    detection_log_file: str = ''
+    detection_max_workers: int = Field(default=8, ge=1, le=64)
 
     @model_validator(mode='before')
     @classmethod
@@ -56,6 +71,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode='after')
     def validate_production_settings(self) -> 'Settings':
+        if self.detection_source not in {'rtsp', 'gateway'}:
+            raise ValueError('DETECTION_SOURCE must be rtsp or gateway')
         if self.app_env.strip().lower() not in {'production', 'prod'}:
             return self
         try:
