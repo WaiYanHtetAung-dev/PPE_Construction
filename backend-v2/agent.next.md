@@ -1,3 +1,43 @@
+# PPE Construction V2 — Current handoff
+
+Feature branch baseline: `b7ee05c` on `feature/frontend-v2-integration`.
+Synthetic UAT previously passed. The branch includes the session, synthetic
+incident-policy, PITR and release-monitoring slices. Keep the live camera
+test, hosting and DNS as separate milestones.
+
+## Next action — export Finalboss to an internal ONNX candidate
+
+The operator needs to identify:
+
+1. The original `finalboss.pt` path and the genuine checkpoint usage approval
+   bound to its recorded SHA-256. Git tracks `models/finalboss.pt`, which is
+   outside the active sparse checkout.
+2. A dedicated, disposable Linux amd64 runner for the offline export.
+3. The approved `toolchains.json` and external approval directory, if already
+   prepared. A selected profile needs its local OCI image digest, exact
+   offline wheel lock digest and matching exporter approval. If no bundle
+   exists, prepare a candidate for review using the
+   [offline host readiness runbook](docs/PHASE_2_6_READINESS.md).
+
+Use the original checkpoint as a read-only input and put the new output
+directory outside Git. Run this on the approved offline runner, from
+`backend-v2`, using the path variables and version from the approved bundle:
+
+```sh
+python infra/onnx_export/run_offline.py "$CHECKPOINT" "$ONNX_OUTPUT" \
+  --toolchains "$TOOLCHAINS" --approval-dir "$APPROVAL_DIR" \
+  --rights-approval "$CHECKPOINT_RIGHTS_APPROVAL" \
+  --version "$APPROVED_VERSION" --mode export --preflight-only
+```
+
+After the preflight succeeds, repeat the same command without
+`--preflight-only`. Review the ONNX graph and export digest before registry
+verification. Export mode uses the checkpoint and approved toolchain.
+Reference/parity capture and real CCTV testing have their own inputs and
+acceptance steps.
+
+## Historical Phase 2 task note
+
 # agent.md — Current Codex work item
 
 > Project: PPE Construction V2 **business backend**, FastAPI + PostgreSQL + SQLAlchemy + Alembic.

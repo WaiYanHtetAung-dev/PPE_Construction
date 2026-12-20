@@ -10,3 +10,16 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+
+# Local detector state: machine-specific model selection and operator settings.
+detector-model.json
+detector-settings*.json
+evidence/
+evidence-*/
+.local/
+
+# Large local artifacts copied in by `python -m local_models.sync`.
+models/
+*.onnx
+*.engine
+*.m3u8

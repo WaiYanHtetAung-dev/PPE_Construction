@@ -11,6 +11,10 @@ Inference uses RGB bilinear 640-square letterbox, padding 114, FP32 /255,
 class-aware IoU 0.70 NMS and at most 300 detections. These are candidate settings
 until checked against the exact deployed V1 predictor. Do not silently equate
 fixed square padding or Pillow decoding with V1 rectangular padding and OpenCV.
+For the local pilot, `inference_worker.onnx_cpu` now letterboxes with
+`cv2.INTER_LINEAR` and 114-grey square padding, which reproduces the same
+checkpoint's `.pt` scores exactly; the V1 rectangular-padding comparison above
+is still the open release-time check.
 
 The launcher requires rights/toolchain approval and an approved local image
 digest. Prepare the image from a pinned Linux Python base and approved
