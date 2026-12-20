@@ -15,7 +15,7 @@ def run(*args):
 
 
 def backend():
-    run('-c', 'import numpy, onnx, onnxruntime; from PIL import Image')
+    run('-c', 'import numpy, onnx, onnxruntime, cv2; from PIL import Image')
     run('-m', 'compileall', '-q', 'app', 'inference_worker', 'media_gateway',
         'infra/onnx_export', 'tests', 'scripts')
     run('-m', 'pytest', '-q')

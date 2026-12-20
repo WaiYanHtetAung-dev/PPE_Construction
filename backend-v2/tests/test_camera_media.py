@@ -36,7 +36,7 @@ def test_media_authorization_and_disabled_behavior(client, access, monkeypatch):
 
     monkeypatch.setattr(camera_media, 'gateway_read', gateway)
     monkeypatch.setattr(get_settings(), 'media_gateway_origin', 'http://127.0.0.1:9081')
-    for endpoint in ('status', 'preview'):
+    for endpoint in ('status', 'preview', 'stream'):
         url = f'/api/v1/organizations/{organization}/cameras/{own}/media/{endpoint}'
         assert client.get(url).status_code == 401
         for org, camera in ((foreign, other), (organization, other), (organization, uuid4())):
@@ -47,6 +47,7 @@ def test_media_authorization_and_disabled_behavior(client, access, monkeypatch):
     prefix = f'/api/v1/organizations/{organization}/cameras/{own}/media'
     assert client.get(f'{prefix}/status', headers=headers).json()['state'] == 'disabled'
     assert client.get(f'{prefix}/preview', headers=headers).status_code == 503
+    assert client.get(f'{prefix}/stream', headers=headers).status_code == 503
 
 
 def test_media_uses_database_binding_and_returns_safe_response(client, access, monkeypatch):

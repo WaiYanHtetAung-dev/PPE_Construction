@@ -1,0 +1,6 @@
+# Isolated runtime for media_gateway.webrtc_service (aiortc needs cryptography < 50).
+aiortc>=1.17,<2
+aiohttp>=3.10,<4
+av>=14,<20
+numpy>=2.2,<3
+cryptography>=44,<50

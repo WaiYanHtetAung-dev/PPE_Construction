@@ -13,6 +13,7 @@ the stream is within the gateway limits (<= 1920x1080).
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from time import monotonic
@@ -33,11 +34,19 @@ def read_secret_url(path: str, limit: int = 512) -> str:
     return value
 
 
+def _rtsp_transport() -> str:
+    value = os.environ.get('PPE_RTSP_TRANSPORT', 'tcp')
+    if value not in ('tcp', 'udp'):
+        raise ValueError('PPE_RTSP_TRANSPORT must be tcp or udp')
+    return value
+
+
 def _open_options(timeout: float) -> dict:
+    transport = _rtsp_transport()
     return {
-        'rtsp_transport': 'tcp',
+        'rtsp_transport': transport,
         'allowed_media_types': 'video',
-        'protocol_whitelist': 'tcp,rtp',
+        'protocol_whitelist': 'tcp,udp,rtp',
         'timeout': str(int(timeout * 1_000_000)),
     }
 
