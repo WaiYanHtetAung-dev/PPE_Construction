@@ -1,30 +1,32 @@
 import {
-  Activity,
   Bell,
   CalendarDays,
   Camera as CameraIcon,
+  Cctv,
   ChevronDown,
   CircleAlert,
+  Cpu,
   FileBarChart2,
-  HardHat,
   Layers3,
   LayoutDashboard,
   LogOut,
-  Menu,
   Radio,
   ScrollText,
-  Moon,
-  Sun,
+  Server,
   Settings as SettingsIcon,
   ShieldCheck,
+  UserRound,
   Users,
+  Video,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
+import { BrandMark } from "./Brand";
 import CameraMediaPreview from "./CameraMediaPreview";
-import { Badge, dateLabel, DetectorSettingsDialog, Dialog, ModelAssignmentDialog } from "./components";
+import { dateLabel, DetectorSettingsDialog, Dialog, ModelAssignmentDialog } from "./components";
+import HomeHub from "./HomeHub";
 import {
   AuditPage,
   IncidentsPage,
@@ -51,34 +53,114 @@ import type {
   SiteData,
 } from "./types";
 
-const navigation = {
-  overview: { label: "Overview", title: "Safety overview", icon: LayoutDashboard },
-  live: { label: "Live Monitoring", title: "Live CCTV monitoring", icon: Radio },
-  cameras: { label: "Sites & Cameras", title: "Sites and cameras", icon: CameraIcon },
-  incidents: { label: "PPE Incidents", title: "PPE incidents", icon: CircleAlert },
-  reports: { label: "Reports", title: "Safety reports", icon: FileBarChart2 },
-  models: { label: "Model Management", title: "Model management", icon: Layers3 },
-  users: { label: "Users & Permissions", title: "Users and permissions", icon: Users },
-  audit: { label: "Audit Log", title: "Audit log", icon: ScrollText },
-  settings: { label: "Settings", title: "Settings", icon: SettingsIcon },
+type Page =
+  | "home"
+  | "overview"
+  | "live"
+  | "cameras"
+  | "models"
+  | "reports"
+  | "incidents"
+  | "audit"
+  | "settings"
+  | "users"
+  | "device";
+type MainKey = "overview" | "live" | "reports" | "settings" | "device";
+
+const pages: Record<Page, { label: string; title: string }> = {
+  home: { label: "Command hub", title: "Command hub" },
+  overview: { label: "Overview", title: "Safety overview" },
+  live: { label: "Live Monitoring", title: "Live CCTV monitoring" },
+  cameras: { label: "Sites & Cameras", title: "Sites and cameras" },
+  models: { label: "Model Management", title: "Model management" },
+  reports: { label: "Reports", title: "Safety reports" },
+  incidents: { label: "PPE Incidents", title: "PPE incidents" },
+  audit: { label: "Audit Log", title: "Audit log" },
+  settings: { label: "Settings", title: "Settings" },
+  users: { label: "Users & Permissions", title: "Users and permissions" },
+  device: { label: "Device", title: "Devices and cameras" },
 };
 
-type Page = keyof typeof navigation;
-const routes = Object.keys(navigation) as Page[];
+const BRAND_NAME = "SMART INTELLIGENCE RECOGNITION";
+
+const routes = Object.keys(pages) as Page[];
+
+const mainNav: Array<{
+  key: MainKey;
+  label: string;
+  hint: string;
+  icon: typeof LayoutDashboard;
+  routes: Page[];
+}> = [
+  {
+    key: "overview",
+    label: "Overview",
+    hint: "Full safety picture",
+    icon: LayoutDashboard,
+    routes: ["overview"],
+  },
+  {
+    key: "live",
+    label: "Live Monitoring",
+    hint: "CCTV wall & models",
+    icon: Radio,
+    routes: ["live", "cameras", "models"],
+  },
+  {
+    key: "reports",
+    label: "Reports",
+    hint: "Trends & incident log",
+    icon: FileBarChart2,
+    routes: ["reports", "incidents", "audit"],
+  },
+  {
+    key: "settings",
+    label: "Settings",
+    hint: "Account & permissions",
+    icon: SettingsIcon,
+    routes: ["settings", "users"],
+  },
+  {
+    key: "device",
+    label: "Device",
+    hint: "Sites & add camera",
+    icon: Cctv,
+    routes: ["device"],
+  },
+];
+
+const subMenus: Partial<
+  Record<MainKey, Array<{ key: Page; label: string; icon: typeof LayoutDashboard; adminOnly?: boolean }>>
+> = {
+  live: [
+    { key: "live", label: "Live view", icon: Video },
+    { key: "cameras", label: "Sites & Cameras", icon: CameraIcon },
+    { key: "models", label: "Model Management", icon: Layers3, adminOnly: true },
+  ],
+  reports: [
+    { key: "reports", label: "Safety reports", icon: FileBarChart2 },
+    { key: "incidents", label: "PPE Incidents", icon: CircleAlert },
+    { key: "audit", label: "Audit log", icon: ScrollText, adminOnly: true },
+  ],
+  settings: [
+    { key: "settings", label: "My account", icon: UserRound },
+    { key: "users", label: "Users & Permissions", icon: Users, adminOnly: true },
+  ],
+};
+
 const SESSION_KEY = "siteguard.token";
 const EXPIRY_KEY = "siteguard.expires";
 const SETTINGS_KEY = "siteguard.settings";
-const THEME_KEY = "siteguard.theme";
 
-type Theme = "light" | "dark";
-
-function loadTheme(): Theme {
-  return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
-}
+const restrictedFallbacks: Partial<Record<Page, Page>> = {
+  models: "live",
+  users: "settings",
+  audit: "reports",
+};
 
 function currentPage(): Page {
   const route = location.hash.slice(1);
-  return routes.find((page) => page === route) ?? "overview";
+  return routes.find((page) => page === route) ?? "home";
 }
 
 function titleCase(value: string) {
@@ -172,16 +254,12 @@ export default function App() {
   const [preview, setPreview] = useState<Camera>();
   const [modelCamera, setModelCamera] = useState<Camera>();
   const [detectorOpen, setDetectorOpen] = useState(false);
-  const [showMenu, setShowMenu] = useState(false);
-  const [theme, setTheme] = useState<Theme>(loadTheme);
   const [notifications, setNotifications] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [attempt, retry] = useState(0);
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const menuToggle = useRef<HTMLButtonElement>(null);
-  const menuClose = useRef<HTMLButtonElement>(null);
 
   const memberships = me?.memberships ?? [];
   const organizationId =
@@ -191,14 +269,14 @@ export default function App() {
     (memberships.find((item) => item.organization_id === organizationId)?.role ?? "viewer")
       .toLowerCase() as Role;
   const isAdmin = role === "admin";
+  const restricted = page === "models" || page === "users" || page === "audit";
   const activePage: Page =
-    !isAdmin && (page === "models" || page === "users" || page === "audit")
-      ? "overview"
-      : page;
-  const visibleRoutes = routes.filter(
-    (route) =>
-      isAdmin || (route !== "models" && route !== "users" && route !== "audit"),
-  );
+    me && !isAdmin && restricted ? restrictedFallbacks[page] ?? "home" : page;
+  const mainKey: MainKey | null =
+    mainNav.find((item) => item.routes.includes(activePage))?.key ?? null;
+  const subItems = mainKey
+    ? (subMenus[mainKey] ?? []).filter((item) => !item.adminOnly || isAdmin)
+    : [];
 
   const expireSession = useCallback(() => {
     sessionStorage.removeItem(SESSION_KEY);
@@ -255,49 +333,30 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       setPage(currentPage());
-      setShowMenu(false);
-      requestAnimationFrame(() => heading.current?.focus());
       window.scrollTo(0, 0);
+      requestAnimationFrame(() => {
+        heading.current?.focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+      });
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   useEffect(() => {
-    document.title = navigation[activePage].title + " | PPE-DETECTION";
+    document.title = pages[activePage].title + " | " + BRAND_NAME;
   }, [activePage]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
-
-  useEffect(() => {
-    if (isAdmin || (page !== "users" && page !== "models" && page !== "audit")) return;
-    setNotice({ error: true, message: "Admin access is required for this section." });
-    location.hash = "overview";
-  }, [page, isAdmin]);
-
-  useEffect(() => {
-    if (!showMenu) return;
-    menuClose.current?.focus();
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setShowMenu(false);
-        requestAnimationFrame(() => menuToggle.current?.focus());
-      }
-    };
-    const desktop = window.matchMedia("(min-width: 961px)");
-    const resize = () => {
-      if (desktop.matches) setShowMenu(false);
-    };
-    document.addEventListener("keydown", escape);
-    desktop.addEventListener("change", resize);
-    return () => {
-      document.removeEventListener("keydown", escape);
-      desktop.removeEventListener("change", resize);
-    };
-  }, [showMenu]);
+    // Wait until the saved session has resolved: `me` is still null during a
+    // page reload, and treating that as "not admin" would bounce admins off
+    // deep-linked restricted pages.
+    if (!me || isAdmin || !restricted) return;
+    const fallback = restrictedFallbacks[page] ?? "home";
+    setNotice({ error: true, message: "Admin access is required for that section." });
+    history.replaceState(null, "", "#" + fallback);
+    setPage(fallback);
+  }, [me, isAdmin, restricted, page]);
 
   useEffect(() => {
     if (!token || !organizationId) return;
@@ -348,17 +407,63 @@ export default function App() {
           precision: null,
         }));
 
-        setData({
-          cameras,
-          incidents,
-          members: memberList,
-          models,
-          history: buildHistory(incidentPage.items),
-          settings: loadSettings(sites[0]?.name ?? "Construction site"),
-          observedAt: new Date().toISOString(),
-          sites,
+        setData((previous) => {
+          // Keep the last known stream state while the fresh health checks run
+          // in the background, otherwise tiles briefly flash offline every refresh.
+          const previousMedia = new Map(
+            (previous?.cameras ?? []).map((camera) => [camera.id, camera.mediaState] as const),
+          );
+          return {
+            cameras: cameras.map((camera) => ({
+              ...camera,
+              mediaState: camera.enabled
+                ? previousMedia.get(camera.id) ?? null
+                : "disabled",
+            })),
+            incidents,
+            members: memberList,
+            models,
+            history: buildHistory(incidentPage.items),
+            settings: loadSettings(sites[0]?.name ?? "Construction site"),
+            observedAt: new Date().toISOString(),
+            sites,
+          };
         });
         setLoadError("");
+
+        // Camera health checks can wait on offline devices, so hydrate them
+        // in the background after the workspace is already on screen.
+        void (async () => {
+          const mediaStates = await Promise.all(
+            cameras.map(async (camera) => {
+              try {
+                const status = await api.mediaStatus(
+                  orgId,
+                  authToken,
+                  camera.id,
+                  AbortSignal.timeout(3500),
+                );
+                return [camera.id, status.state] as const;
+              } catch {
+                return [
+                  camera.id,
+                  camera.enabled ? camera.mediaState ?? "offline" : "disabled",
+                ] as const;
+              }
+            }),
+          );
+          if (controller.signal.aborted) return;
+          const mediaByCamera = new Map(mediaStates);
+          setData((site) =>
+            site && {
+              ...site,
+              cameras: site.cameras.map((camera) => ({
+                ...camera,
+                mediaState: mediaByCamera.get(camera.id) ?? camera.mediaState ?? null,
+              })),
+            },
+          );
+        })();
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) {
@@ -401,7 +506,8 @@ export default function App() {
       setMe(user);
       setExpiresAt(session.expires_at);
       setSelectedOrg(null);
-      setPage("overview");
+      setPage("home");
+      history.replaceState(null, "", "#home");
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         setAuthError("Email or password is incorrect.");
@@ -466,7 +572,6 @@ export default function App() {
   }
 
   const navigate = (next: Page) => {
-    setShowMenu(false);
     location.hash = next;
   };
 
@@ -474,9 +579,9 @@ export default function App() {
     return (
       <div className="boot-screen" role="status">
         <span className="boot-mark">
-          <HardHat size={26} />
+          <BrandMark size={30} />
         </span>
-        Loading PPE-DETECTION…
+        Booting {BRAND_NAME}…
       </div>
     );
   }
@@ -484,19 +589,26 @@ export default function App() {
   if (!token || !me) {
     return (
       <div className="login-shell">
+        <div className="login-aurora" aria-hidden="true" />
+        <div className="login-orbit" aria-hidden="true">
+          <span className="login-orbit-ring r1" />
+          <span className="login-orbit-ring r2" />
+          <span className="login-sat sat-1"><Server size={19} /></span>
+          <span className="login-sat sat-2"><CameraIcon size={19} /></span>
+          <span className="login-sat sat-3"><Cpu size={19} /></span>
+          <span className="login-sat sat-4"><ShieldCheck size={19} /></span>
+        </div>
         <section className="login-card">
           <div className="login-brand">
             <span className="brand-icon">
-              <HardHat size={26} />
+              <BrandMark size={28} />
             </span>
-            <span>
-              <strong>
-                PPE-DETECTION<span>.</span>
-              </strong>
-              <small>SAFETY OPERATIONS</small>
+            <span className="login-brand-copy">
+              <strong>SMART INTELLIGENCE</strong>
+              <small>RECOGNITION</small>
             </span>
           </div>
-          <h1>Sign in to your workspace</h1>
+          <h1>Enter the command deck</h1>
           <p>
             Monitor PPE compliance, camera health and incident response across your
             construction sites.
@@ -618,6 +730,88 @@ export default function App() {
     setNotice({ message: "Preferences saved." });
   };
 
+  const pageBody = data ? (
+    <>
+      {activePage === "overview" && (
+        <Overview
+          data={data}
+          navigate={navigate}
+          onOpen={setPreview}
+          period={period}
+          setPeriod={setPeriod}
+        />
+      )}
+      {activePage === "live" && organizationId && (
+        <LivePage
+          cameras={data.cameras}
+          organizationId={organizationId}
+          token={token}
+          expireSession={expireSession}
+        />
+      )}
+      {(activePage === "cameras" || activePage === "device") && organizationId && (
+        <SitesPage
+          key={organizationId + activePage}
+          data={data}
+          mode={activePage === "device" ? "device" : "default"}
+          isAdmin={isAdmin}
+          busy={busy}
+          organizationId={organizationId}
+          token={token}
+          expireSession={expireSession}
+          onAddSite={addSite}
+          onAddCamera={addCamera}
+          onAssignModel={isAdmin ? setModelCamera : undefined}
+        />
+      )}
+      {activePage === "incidents" && (
+        <IncidentsPage
+          data={data}
+          update={updateIncident}
+          busy={busy}
+          canOperate={role !== "viewer"}
+        />
+      )}
+      {activePage === "reports" && (
+        <ReportsPage data={data} period={period} setPeriod={setPeriod} />
+      )}
+      {activePage === "models" && isAdmin && organizationId && (
+        <ModelsPage
+          data={data}
+          organizationId={organizationId}
+          token={token}
+          expireSession={expireSession}
+        />
+      )}
+      {activePage === "users" && isAdmin && (
+        <UsersPage
+          members={data.members}
+          currentUserId={me.id}
+          busy={busy}
+          onCreate={createMember}
+          onUpdate={updateMember}
+        />
+      )}
+      {activePage === "audit" && isAdmin && organizationId && (
+        <AuditPage
+          organizationId={organizationId}
+          token={token}
+          expireSession={expireSession}
+        />
+      )}
+      {activePage === "settings" && (
+        <SettingsPage
+          settings={data.settings}
+          save={saveSettings}
+          busy={busy}
+          accountEmail={me.email}
+          role={role}
+          organizationId={organizationId ?? "—"}
+        />
+      )}
+    </>
+  ) : null;
+
   return (
     <div className="app-shell">
       <a
@@ -630,179 +824,73 @@ export default function App() {
       >
         Skip to content
       </a>
-      <aside id="workspace-nav" className={"sidebar " + (showMenu ? "sidebar-open" : "")}>
-        <div className="brand-row">
-          <a
-            href="#overview"
-            onClick={() => {
-              if (activePage === "overview" && showMenu) setShowMenu(false);
-            }}
-            className="brand"
-          >
-            <span className="brand-icon">
-              <HardHat size={24} />
-            </span>
-            <span>
-              <strong>
-                PPE-DETECTION<span>.</span>
-              </strong>
-              <small>SAFETY OPERATIONS</small>
-            </span>
-          </a>
-          <button
-            ref={menuClose}
-            className="icon-button mobile-close"
-            aria-label="Close navigation"
-            onClick={() => setShowMenu(false)}
-          >
-            <X size={21} />
-          </button>
-        </div>
-        <div className="site-summary">
-          <span className="site-icon">
-            <Activity size={17} />
+      <header className="command-bar">
+        <a
+          href="#home"
+          className="brand"
+          onClick={() => {
+            if (activePage === "home") window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        >
+          <span className="brand-icon">
+            <BrandMark size={26} />
           </span>
-          <span>
-            <strong>{data?.settings.siteName ?? "Construction site"}</strong>
-            <small>{me.email}</small>
+          <span className="brand-copy">
+            <strong>SMART INTELLIGENCE</strong>
+            <small>RECOGNITION</small>
           </span>
-        </div>
-        {memberships.length > 1 && (
-          <label className="org-switcher">
-            <span>Organization</span>
-            <select
-              aria-label="Organization"
-              value={organizationId ?? ""}
-              onChange={(event) => {
-                if (event.target.value === organizationId) return;
-                setPreview(undefined);
-                setModelCamera(undefined);
-                setData(undefined);
-                setSelectedOrg(event.target.value);
-              }}
-            >
-              {memberships.map((item) => (
-                <option key={item.organization_id} value={item.organization_id}>
-                  {item.organization_id}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <nav aria-label="Main navigation">
-          <div className="nav-label">WORKSPACE</div>
-          {visibleRoutes.map((key) => {
-            const { icon: Icon, label } = navigation[key];
+        </a>
+        <nav className="main-nav" aria-label="Main navigation">
+          {mainNav.map((item) => {
+            const Icon = item.icon;
+            const active = mainKey === item.key;
             return (
               <a
-                key={key}
-                href={"#" + key}
-                onClick={() => {
-                  if (activePage === key && showMenu) setShowMenu(false);
-                }}
-                aria-current={activePage === key ? "page" : undefined}
+                key={item.key}
+                href={"#" + item.key}
+                className={"main-action" + (active ? " is-active" : "")}
+                aria-current={active ? "page" : undefined}
               >
-                <Icon size={19} />
-                {label}
+                <span className="main-action-icon"><Icon size={20} /></span>
+                <span className="main-action-copy">
+                  <strong>{item.label}</strong>
+                  <small>{item.hint}</small>
+                </span>
               </a>
             );
           })}
         </nav>
-        <div className="sidebar-footer">
-          <ShieldCheck size={17} />
-          <span className="sidebar-role">
-            <Badge value={role} />
-          </span>
+        <div className="header-actions">
           <button
-            type="button"
-            className="theme-toggle"
-            onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")}
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            className="icon-button notification-button"
+            aria-label={"Notifications, " + alertCount + " alerts"}
+            onClick={() => setNotifications(true)}
           >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            <Bell size={20} />
+            {alertCount > 0 && <i />}
+          </button>
+          <button
+            className="profile-button"
+            onClick={() => navigate("settings")}
+            aria-label="Workspace settings"
+          >
+            <span className="avatar">
+              <ShieldCheck size={17} />
+            </span>
+            <span className="profile-text">
+              <strong>{me.email}</strong>
+              <small>{role}</small>
+            </span>
+            <ChevronDown size={15} />
+          </button>
+          <button className="icon-button" onClick={() => void logout()} aria-label="Sign out" title="Sign out">
+            <LogOut size={19} />
           </button>
         </div>
-      </aside>
-      {showMenu && (
-        <button
-          className="scrim"
-          aria-label="Dismiss navigation"
-          tabIndex={-1}
-          onClick={() => setShowMenu(false)}
-        />
-      )}
-      <div className="workspace" inert={showMenu}>
-        <header className="topbar">
-          <div className="breadcrumb">
-            <button
-              ref={menuToggle}
-              className="icon-button menu"
-              onClick={() => setShowMenu(true)}
-              aria-label="Open navigation"
-              aria-expanded={showMenu}
-              aria-controls="workspace-nav"
-            >
-              <Menu size={23} />
-            </button>
-            <span>Workspace</span>
-            <span className="crumb-divider">/</span>
-            <strong>{navigation[activePage].label}</strong>
-          </div>
-          <div className="header-actions">
-            <button
-              className="icon-button notification-button"
-              aria-label={"Notifications, " + alertCount + " alerts"}
-              onClick={() => setNotifications(true)}
-            >
-              <Bell size={20} />
-              {alertCount > 0 && <i />}
-            </button>
-            <button
-              className="profile-button"
-              onClick={() => navigate("settings")}
-              aria-label="Workspace settings"
-            >
-              <span className="avatar">
-                <SettingsIcon size={17} />
-              </span>
-              <span className="profile-text">{me.email}</span>
-              <ChevronDown size={15} />
-            </button>
-            <button className="icon-button" onClick={() => void logout()} aria-label="Sign out">
-              <LogOut size={19} />
-            </button>
-          </div>
-        </header>
+      </header>
+
+      <div className="workspace">
         <main id="main-content" tabIndex={-1}>
-          <div className="page-head">
-            <h1 ref={heading} tabIndex={-1}>
-              {navigation[activePage].title}
-            </h1>
-            <div className="page-head-actions">
-              {data && (
-                <span className="date-chip">
-                  <CalendarDays size={17} /> {dateLabel(data.observedAt, data.settings.timezone)},{" "}
-                  {new Intl.DateTimeFormat("en", {
-                    year: "numeric",
-                    timeZone: data.settings.timezone,
-                  }).format(new Date(data.observedAt))}
-                </span>
-              )}
-              <button
-                className="button"
-                onClick={() => retry((value) => value + 1)}
-                disabled={busy}
-              >
-                Refresh data
-              </button>
-              {isAdmin && organizationId && token && (
-                <button className="button" onClick={() => setDetectorOpen(true)} disabled={busy}>
-                  Detection confidence
-                </button>
-              )}
-            </div>
-          </div>
           {loadError && (
             <div className="panel load-state" role="alert">
               <p>{loadError}</p>
@@ -811,10 +899,95 @@ export default function App() {
               </button>
             </div>
           )}
-          {!data && !loadError && (
-            <div className="panel load-state" role="status">
-              Loading site data…
-            </div>
+          {activePage === "home" && (
+            <>
+              {!data && !loadError && (
+                <div className="panel load-state" role="status">
+                  Loading site data…
+                </div>
+              )}
+              {data && organizationId && (
+                <HomeHub
+                  data={data}
+                  me={me}
+                  role={role}
+                  navigate={navigate}
+                  organizationId={organizationId}
+                  token={token}
+                />
+              )}
+            </>
+          )}
+          {activePage !== "home" && (
+            <>
+              <div className="page-head">
+                <div>
+                  <span className="page-eyebrow">
+                    <ShieldCheck size={14} />
+                    {mainKey ? pages[activePage].label : "Command hub"}
+                  </span>
+                  <h1 ref={heading} tabIndex={-1}>
+                    {pages[activePage].title}
+                  </h1>
+                </div>
+                <div className="page-head-actions">
+                  {data && (
+                    <span className="date-chip">
+                      <CalendarDays size={17} /> {dateLabel(data.observedAt, data.settings.timezone)},{" "}
+                      {new Intl.DateTimeFormat("en", {
+                        year: "numeric",
+                        timeZone: data.settings.timezone,
+                      }).format(new Date(data.observedAt))}
+                    </span>
+                  )}
+                  <button
+                    className="button"
+                    onClick={() => retry((value) => value + 1)}
+                    disabled={busy}
+                  >
+                    Refresh data
+                  </button>
+                  {isAdmin && organizationId && (
+                    <button className="button" onClick={() => setDetectorOpen(true)} disabled={busy}>
+                      Detection confidence
+                    </button>
+                  )}
+                </div>
+              </div>
+              {!data && !loadError && (
+                <div className="panel load-state" role="status">
+                  Loading site data…
+                </div>
+              )}
+              {data && mainKey && subItems.length > 0 ? (
+                <div className="page-with-rail">
+                  <aside className="sub-rail" aria-label="Section navigation">
+                    <span className="rail-title">{mainNav.find((item) => item.key === mainKey)?.label}</span>
+                    <nav className="rail-nav">
+                      {subItems.map((item) => {
+                        const Icon = item.icon;
+                        const active = activePage === item.key;
+                        return (
+                          <a
+                            key={item.key}
+                            href={"#" + item.key}
+                            className={"rail-link" + (active ? " is-active" : "")}
+                            aria-current={active ? "page" : undefined}
+                          >
+                            <span className="rail-link-icon"><Icon size={18} /></span>
+                            <span>{item.label}</span>
+                          </a>
+                        );
+                      })}
+                    </nav>
+                    <div className="rail-glow" aria-hidden="true" />
+                  </aside>
+                  <div className="page-body">{pageBody}</div>
+                </div>
+              ) : (
+                pageBody
+              )}
+            </>
           )}
           {notice && (
             <div
@@ -831,88 +1004,9 @@ export default function App() {
               </button>
             </div>
           )}
-          {data && (
-            <>
-              {activePage === "overview" && (
-                <Overview
-                  data={data}
-                  navigate={navigate}
-                  onOpen={setPreview}
-                  period={period}
-                  setPeriod={setPeriod}
-                />
-              )}
-              {activePage === "live" && organizationId && token && (
-                <LivePage
-                  cameras={data.cameras}
-                  organizationId={organizationId}
-                  token={token}
-                  expireSession={expireSession}
-                />
-              )}
-              {activePage === "cameras" && organizationId && (
-                <SitesPage
-                  key={organizationId}
-                  data={data}
-                  isAdmin={isAdmin}
-                  busy={busy}
-                  organizationId={organizationId}
-                  token={token}
-                  expireSession={expireSession}
-                  onAddSite={addSite}
-                  onAddCamera={addCamera}
-                  onAssignModel={isAdmin ? setModelCamera : undefined}
-                />
-              )}
-              {activePage === "incidents" && (
-                <IncidentsPage
-                  data={data}
-                  update={updateIncident}
-                  busy={busy}
-                  canOperate={role !== "viewer"}
-                />
-              )}
-              {activePage === "reports" && (
-                <ReportsPage data={data} period={period} setPeriod={setPeriod} />
-              )}
-              {activePage === "models" && isAdmin && organizationId && token && (
-                <ModelsPage
-                  data={data}
-                  organizationId={organizationId}
-                  token={token}
-                  expireSession={expireSession}
-                />
-              )}
-              {activePage === "users" && isAdmin && (
-                <UsersPage
-                  members={data.members}
-                  currentUserId={me.id}
-                  busy={busy}
-                  onCreate={createMember}
-                  onUpdate={updateMember}
-                />
-              )}
-              {activePage === "audit" && isAdmin && organizationId && token && (
-                <AuditPage
-                  organizationId={organizationId}
-                  token={token}
-                  expireSession={expireSession}
-                />
-              )}
-              {activePage === "settings" && (
-                <SettingsPage
-                  settings={data.settings}
-                  save={saveSettings}
-                  busy={busy}
-                  accountEmail={me.email}
-                  role={role}
-                  organizationId={organizationId ?? "—"}
-                />
-              )}
-            </>
-          )}
         </main>
       </div>
+
       {preview && organizationId && (
         <Dialog title={preview.name} close={() => setPreview(undefined)}>
           <div className="preview-dialog">
@@ -935,7 +1029,7 @@ export default function App() {
           onSaved={() => setNotice({ message: "Model assignment saved." })}
         />
       )}
-      {detectorOpen && organizationId && token && (
+      {detectorOpen && organizationId && (
         <DetectorSettingsDialog
           organizationId={organizationId}
           token={token}

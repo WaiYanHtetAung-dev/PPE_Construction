@@ -182,6 +182,8 @@ export function CameraFeed({
   onCheck?: () => void;
 }) {
   const state = camera.mediaState ? mediaText[camera.mediaState] : null;
+  const online = camera.mediaState === "online";
+  const pillText = state ?? (camera.enabled ? "AWAITING STREAM" : "DISABLED");
   return (
     <article className="feed">
       <div className="feed-image">
@@ -194,9 +196,9 @@ export function CameraFeed({
             </button>
           )}
         </div>
-        <span className={"live-pill " + (camera.mediaState === "online" ? "" : "inactive")}>
+        <span className={"live-pill " + (online ? "" : "inactive")}>
           <i />
-          {state ?? camera.status.toUpperCase()}
+          {pillText}
         </span>
         {onOpen && (
           <button
@@ -336,15 +338,15 @@ export function TrendChart({
       const x = (index: number) =>
         chart.left + ((chart.right - chart.left) * index / Math.max(1, days.length - 1));
 
-      context.font = "12px system-ui";
-      context.fillStyle = "#627188";
+      context.font = "12px 'General Sans', system-ui, sans-serif";
+      context.fillStyle = "#8a744a";
       context.textBaseline = "middle";
       context.textAlign = "left";
       for (let index = 0; index <= 4; index++) {
         const tick = 100 - ((100 - minimum) * index) / 4;
         const position = y(tick);
         context.fillText(Math.round(tick) + "%", 0, position);
-        context.strokeStyle = "#e5ebf2";
+        context.strokeStyle = "rgba(154, 107, 8, 0.14)";
         context.beginPath();
         context.moveTo(chart.left, position);
         context.lineTo(chart.right, position);
@@ -363,8 +365,8 @@ export function TrendChart({
       }
 
       const gradient = context.createLinearGradient(0, chart.top, 0, chart.bottom);
-      gradient.addColorStop(0, "#ffe3ca");
-      gradient.addColorStop(1, "#fff9f3");
+      gradient.addColorStop(0, "rgba(184, 134, 11, 0.34)");
+      gradient.addColorStop(1, "rgba(184, 134, 11, 0.02)");
       context.beginPath();
       values.forEach((value, index) =>
         index ? context.lineTo(x(index), y(value)) : context.moveTo(x(index), y(value)),
@@ -379,7 +381,7 @@ export function TrendChart({
       values.forEach((value, index) =>
         index ? context.lineTo(x(index), y(value)) : context.moveTo(x(index), y(value)),
       );
-      context.strokeStyle = "#e76a22";
+      context.strokeStyle = "#b8860b";
       context.lineWidth = 2.5;
       context.lineJoin = "round";
       context.stroke();
@@ -387,7 +389,7 @@ export function TrendChart({
         values.forEach((value, index) => {
           context.beginPath();
           context.arc(x(index), y(value), 3.5, 0, Math.PI * 2);
-          context.fillStyle = "#fff";
+          context.fillStyle = "#fffdf7";
           context.fill();
           context.stroke();
         });

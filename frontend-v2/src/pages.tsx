@@ -1,8 +1,10 @@
 import {
   Camera as CameraIcon,
+  Check,
   CircleAlert,
   Download,
   Layers3,
+  Minus,
   Plus,
   Search,
   ShieldCheck,
@@ -119,7 +121,7 @@ function Breakdown({ data, period }: { data: SiteData; period: Period }) {
   }
   const breakdown = [...counts].sort((a, b) => b[1] - a[1]);
   const total = breakdown.reduce((sum, [, count]) => sum + count, 0);
-  const colors = ["#ec772d", "#f2a15c", "#f6c499", "#c79b74"];
+  const colors = ["#d4af37", "#b8860b", "#f0d47a", "#8a6408"];
   let offset = 0;
   const stops = breakdown.map(([, count], index) => {
     const start = offset;
@@ -130,7 +132,7 @@ function Breakdown({ data, period }: { data: SiteData; period: Period }) {
     <>
       <div
         className="donut"
-        style={{ background: total ? "conic-gradient(" + stops.join(",") + ")" : "#edf0f4" }}
+        style={{ background: total ? "conic-gradient(" + stops.join(",") + ")" : "rgba(184, 134, 11, 0.18)" }}
       >
         <div>
           <strong>{total}</strong>
@@ -183,8 +185,19 @@ export function LivePage({
 }) {
   const [status, setStatus] = useState("");
   const [layout, setLayout] = useState<1 | 4 | 8 | 16>(4);
-  const rows = cameras
-    .filter((camera) => camera.enabled && (!status || camera.status === status));
+  const stateLabels: Record<string, string> = {
+    online: "Online",
+    offline: "Offline",
+    not_monitored: "Offline",
+    disabled: "Disabled",
+  };
+  const stateOf = (camera: Camera) =>
+    camera.enabled ? camera.mediaState ?? "offline" : "disabled";
+  const rows = cameras.filter((camera) => {
+    if (!camera.enabled) return false;
+    const label = stateLabels[stateOf(camera)] ?? "Offline";
+    return !status || label === status;
+  });
   const layouts: Array<1 | 4 | 8 | 16> = [1, 4, 8, 16];
 
   return (
@@ -192,7 +205,7 @@ export function LivePage({
       <div className="panel-head">
         <div>
           <h2>Live CCTV wall</h2>
-          <p>{rows.length} connected cameras · {layout}-view layout</p>
+          <p>{rows.length} cameras in view · {layout}-view layout</p>
         </div>
         <div className="cctv-toolbar">
           <div className="layout-selector" role="group" aria-label="CCTV grid layout">
@@ -208,32 +221,36 @@ export function LivePage({
               </button>
             ))}
           </div>
-          <StatusFilter value={status} change={setStatus} options={["Online", "Offline", "Maintenance"]} />
+          <StatusFilter value={status} change={setStatus} options={["Online", "Offline"]} />
         </div>
       </div>
       {rows.length ? (
         <div className={`cctv-grid cctv-grid-${layout}`}>
-          {rows.map((camera) => (
-            <article className="cctv-tile" key={camera.id}>
-              <div className="cctv-tile-head">
-                <div>
-                  <strong>{camera.name}</strong>
-                  <small>{camera.zone}</small>
+          {rows.map((camera) => {
+            const state = stateOf(camera);
+            const online = state === "online";
+            return (
+              <article className={"cctv-tile" + (online ? "" : " is-offline")} key={camera.id}>
+                <div className="cctv-tile-head">
+                  <div>
+                    <strong>{camera.name}</strong>
+                    <small>{camera.zone}</small>
+                  </div>
+                  <span className={online ? "cctv-online" : "cctv-offline"}>
+                    <i /> {stateLabels[state] ?? "Offline"}
+                  </span>
                 </div>
-                <span className={camera.status === "Online" ? "cctv-online" : "cctv-offline"}>
-                  <i /> {camera.status}
-                </span>
-              </div>
-              <CameraMediaPreview
-                cameraId={camera.id}
-                organizationId={organizationId}
-                token={token}
-                expireSession={expireSession}
-                autoStart
-                compact
-              />
-            </article>
-          ))}
+                <CameraMediaPreview
+                  cameraId={camera.id}
+                  organizationId={organizationId}
+                  token={token}
+                  expireSession={expireSession}
+                  autoStart
+                  compact
+                />
+              </article>
+            );
+          })}
         </div>
       ) : (
         <p className="empty">No enabled cameras match this view.</p>
@@ -244,6 +261,7 @@ export function LivePage({
 
 export function SitesPage({
   data,
+  mode = "default",
   isAdmin,
   busy,
   onAddSite,
@@ -254,6 +272,7 @@ export function SitesPage({
   expireSession,
 }: {
   data: SiteData;
+  mode?: "default" | "device";
   isAdmin: boolean;
   busy: boolean;
   onAddSite: (name: string, description: string) => Promise<boolean>;
@@ -286,17 +305,88 @@ export function SitesPage({
 
   async function submitCamera(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
     const siteId = String(fields.get("siteId"));
     const name = String(fields.get("name")).trim();
     const streamRef = String(fields.get("streamRef")).trim();
     const enabled = fields.get("enabled") === "on";
     if (!siteId || !name || !streamRef) return;
-    if (await onAddCamera(siteId, name, streamRef, enabled)) setAddingCamera(false);
+    if (await onAddCamera(siteId, name, streamRef, enabled)) {
+      setAddingCamera(false);
+      form.reset();
+    }
   }
+
+  const cameraFields = (
+    <>
+      <label>
+        Site
+        <select name="siteId" required defaultValue={data.sites[0]?.id ?? ""}>
+          {data.sites.map((site) => (
+            <option key={site.id} value={site.id}>{site.name}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Camera name
+        <input name="name" required maxLength={160} pattern=".*\S.*" placeholder="e.g. North Gate" />
+      </label>
+      <label>
+        Stream reference (alias)
+        <input
+          name="streamRef"
+          required
+          minLength={8}
+          maxLength={255}
+          pattern="stream:[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*"
+          placeholder="stream:site/camera-01"
+        />
+      </label>
+      <label className="check">
+        <input type="checkbox" name="enabled" defaultChecked /> Camera enabled
+      </label>
+    </>
+  );
 
   return (
     <>
+      {mode === "device" && (
+        <section className="panel device-hero">
+          <div className="panel-head">
+            <div>
+              <h2>Register a new camera</h2>
+              <p>
+                Add a CCTV device to a site. The stream reference is an opaque alias; the
+                media gateway maps it to the camera&apos;s real RTSP address.
+              </p>
+            </div>
+            {isAdmin && (
+              <button className="button" onClick={() => setAddingSite(true)}>
+                <Plus size={17} /> Add site
+              </button>
+            )}
+          </div>
+          {isAdmin && data.sites.length ? (
+            <form className="form device-form" onSubmit={submitCamera}>
+              {cameraFields}
+              <small className="muted-small">
+                Keep the alias unique (for example <code>stream:site/camera-01</code>). An admin
+                then adds the matching source to the gateway bindings file.
+              </small>
+              <button type="submit" className="button primary" disabled={busy}>
+                <CameraIcon size={17} /> Add camera
+              </button>
+            </form>
+          ) : (
+            <p className="form-note muted-small">
+              {isAdmin
+                ? "Create a site first, then register its first camera here."
+                : "Only administrators can register new cameras."}
+            </p>
+          )}
+        </section>
+      )}
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -427,36 +517,11 @@ export function SitesPage({
               gateway maps that alias to the camera&apos;s real RTSP address, so
               camera passwords never enter the dashboard.
             </p>
-            <label>
-              Site
-              <select name="siteId" required defaultValue={data.sites[0]?.id ?? ""}>
-                {data.sites.map((site) => (
-                  <option key={site.id} value={site.id}>{site.name}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Camera name
-              <input name="name" required maxLength={160} pattern=".*\S.*" placeholder="e.g. North Gate" />
-            </label>
-            <label>
-              Stream reference (alias)
-              <input
-                name="streamRef"
-                required
-                minLength={8}
-                maxLength={255}
-                pattern="stream:[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*"
-                placeholder="stream:site/camera-01"
-              />
-            </label>
+            {cameraFields}
             <small className="muted-small">
               Pick the matching site and keep the alias unique. An admin then adds
               it to the gateway bindings file; see the CCTV setup guide.
             </small>
-            <label className="check">
-              <input type="checkbox" name="enabled" defaultChecked /> Camera enabled
-            </label>
             <button type="submit" className="button primary" disabled={busy}>
               <CameraIcon size={17} /> Add camera
             </button>
@@ -672,7 +737,11 @@ export function ModelsPage({
                 ? `Workers load ${state.model_key} ${state.version} (${state.artifact}).`
                 : state?.fallback_model
                   ? `Workers load the deployment default (${state.fallback_model}).`
-                  : "No detector artifact is configured yet."}
+                  : state
+                    ? "No detector artifact is configured yet."
+                    : error
+                      ? "Detector model selection is unavailable right now."
+                      : "Loading detector model selection…"}
             </p>
           </div>
           <div className="actions">
@@ -685,21 +754,23 @@ export function ModelsPage({
           Saving restarts the running detection workers of this organization so
           they pick up the new model.
         </p>
-        <label className="model-picker">
-          <input
-            type="radio"
-            name="detector-model"
-            value=""
-            checked={selected === null}
-            disabled={busy || !state}
-            onChange={() => {
-              setSelected(null);
-              setNotice("");
-            }}
-          />
-          Deployment default
-          {state?.fallback_model ? ` (${state.fallback_model})` : ""}
-        </label>
+        {state && (
+          <label className="model-picker">
+            <input
+              type="radio"
+              name="detector-model"
+              value=""
+              checked={selected === null}
+              disabled={busy}
+              onChange={() => {
+                setSelected(null);
+                setNotice("");
+              }}
+            />
+            Deployment default
+            {state.fallback_model ? ` (${state.fallback_model})` : ""}
+          </label>
+        )}
         {!state?.directory_configured && (
           <p role="alert">
             No local model directory is configured, so only the deployment
@@ -760,7 +831,13 @@ export function ModelsPage({
                     setNotice("");
                   }}
                 />
-                {blocked ? "Artifact not installed" : "Use this model"}
+                {!state
+                  ? error
+                    ? "Selection unavailable"
+                    : "Checking artifact…"
+                  : blocked
+                    ? "Artifact not installed"
+                    : "Use this model"}
               </label>
             </article>
           );
@@ -851,6 +928,16 @@ export function SettingsPage({
           </div>
           <span className="metric-icon green"><ShieldCheck size={19} /></span>
         </div>
+        <div className="account-hero">
+          <span className="account-avatar" aria-hidden="true">
+            {accountEmail.slice(0, 2).toUpperCase()}
+          </span>
+          <span className="account-hero-copy">
+            <strong>{accountEmail}</strong>
+            <small>Signed in · {roleLabels[role]}</small>
+          </span>
+          <Badge value={role} />
+        </div>
         <dl className="account-list">
           <div><dt>Email</dt><dd>{accountEmail}</dd></div>
           <div><dt>Role</dt><dd><Badge value={role} /></dd></div>
@@ -871,6 +958,16 @@ const roleLabels: Record<Role, string> = {
   operator: "Operator — day-to-day access",
   viewer: "Viewer — read only",
 };
+
+const capabilities: Array<{ label: string; admin: boolean; operator: boolean; viewer: boolean }> = [
+  { label: "View overview, live CCTV and reports", admin: true, operator: true, viewer: true },
+  { label: "Acknowledge and resolve PPE incidents", admin: true, operator: true, viewer: false },
+  { label: "Start / stop camera PPE detection", admin: true, operator: true, viewer: false },
+  { label: "Manage sites and add cameras", admin: true, operator: false, viewer: false },
+  { label: "Select and apply the detector model", admin: true, operator: false, viewer: false },
+  { label: "Create accounts, assign roles and disable users", admin: true, operator: false, viewer: false },
+  { label: "View the organization audit log", admin: true, operator: false, viewer: false },
+];
 
 export function UsersPage({
   members,
@@ -1010,6 +1107,54 @@ export function UsersPage({
             Create account
           </button>
         </form>
+      </section>
+
+      <section className="panel permissions-panel">
+        <div className="panel-head">
+          <div>
+            <h2>Role permissions</h2>
+            <p>What each role can do inside this organization</p>
+          </div>
+          <span className="section-icon"><ShieldCheck size={18} /></span>
+        </div>
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Role permission matrix">
+          <table className="matrix">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Admin</th>
+                <th scope="col">Operator</th>
+                <th scope="col">Viewer</th>
+              </tr>
+            </thead>
+            <tbody>
+              {capabilities.map((row) => (
+                <tr key={row.label}>
+                  <td>{row.label}</td>
+                  {(["admin", "operator", "viewer"] as const).map((roleKey) => (
+                    <td key={roleKey}>
+                      {row[roleKey] ? (
+                        <span className="perm-yes" title="Allowed">
+                          <Check size={16} aria-hidden="true" />
+                          <span className="sr-only">Allowed</span>
+                        </span>
+                      ) : (
+                        <span className="perm-no" title="Not allowed">
+                          <Minus size={16} aria-hidden="true" />
+                          <span className="sr-only">Not allowed</span>
+                        </span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted-small table-note">
+          Change a person&apos;s role in the Accounts table above — it takes effect immediately and
+          the backend enforces the same permissions on every API request.
+        </p>
       </section>
     </div>
   );

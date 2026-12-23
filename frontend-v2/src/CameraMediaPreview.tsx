@@ -167,15 +167,15 @@ function MediaControls({ cameraId, organizationId, token, expireSession, autoSta
     const scaleY = rect.height / overlay.height;
     for (const detection of overlay.detections) {
       const [x1, y1, x2, y2] = detection.box;
-      context.strokeStyle = detection.class_key === "person" ? "#39d98a" : "#ffbd4a";
+      context.strokeStyle = detection.class_key === "person" ? "#ffb020" : "#ffd166";
       context.lineWidth = 3;
       context.strokeRect(x1 * scaleX, y1 * scaleY, (x2 - x1) * scaleX, (y2 - y1) * scaleY);
-      context.font = "600 13px Segoe UI, sans-serif";
+      context.font = "600 13px 'General Sans', 'Segoe UI', sans-serif";
       const label = `${detection.class_key} ${(detection.score * 100).toFixed(0)}%`;
       const labelWidth = context.measureText(label).width + 10;
       context.fillStyle = context.strokeStyle;
       context.fillRect(x1 * scaleX, Math.max(0, y1 * scaleY - 20), labelWidth, 20);
-      context.fillStyle = "#111b2d";
+      context.fillStyle = "#0b0805";
       context.fillText(label, x1 * scaleX + 5, Math.max(14, y1 * scaleY - 6));
     }
   }, [overlay]);
